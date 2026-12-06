@@ -108,11 +108,16 @@
       card.className = config.type === "heading" ? "heading" : "mock tile";
       if (config.type === "heading") card.textContent = config.heading || "";
       else {
-        const accent = !!config.color;
-        if (accent) card.style.setProperty("--tile-color", config.color === "red" ? "var(--error-color,#db625a)" : config.color);
+        const state = hass.states[config.entity]?.state ?? "—";
+        const domain = (config.entity || "").split(".")[0];
+        // Match HA tiles: a configured colour applies when the entity is active.
+        // Binary sensors stay neutral when off; numeric sensors (the red fault tile) stay coloured.
+        const accent = !!config.color && !["off", "unavailable", "unknown", ""].includes(state)
+          && (domain.startsWith("binary_") || domain === "switch" ? state === "on" : true);
+        if (config.color) card.style.setProperty("--tile-color", config.color === "red" ? "var(--error-color,#db625a)" : config.color);
         card.innerHTML = `<div class="icon${accent ? " accent" : ""}"></div><div class="meta"><div class="name"></div><div class="state${accent ? " accent" : ""}"></div></div>`;
         card.querySelector(".name").textContent = config.name || config.entity;
-        card.querySelector(".state").textContent = hass.states[config.entity]?.state ?? "—";
+        card.querySelector(".state").textContent = state;
       }
     }
     const grid = config.grid_options || (graphic ? card.getGridOptions() : {columns:12});
