@@ -265,9 +265,32 @@
     - type: "tile"
       entity: "sensor.ventilation_fault_code"
       grid_options:
-        columns: 6
+        columns: 12
+      icon: "mdi:alert-circle-outline"
+      visibility:
+        - condition: "or"
+          conditions:
+            - condition: "state"
+              entity: "sensor.ventilation_fault_code"
+              state:
+                - "unknown"
+                - "unavailable"
+                - "none"
+                - ""
+            - condition: "numeric_state"
+              entity: "sensor.ventilation_fault_code"
+              below: 1
+      name: "Fault code"
+    - type: "tile"
+      entity: "sensor.ventilation_fault_code"
+      grid_options:
+        columns: 12
       icon: "mdi:alert-circle-outline"
       color: "red"
+      visibility:
+        - condition: "numeric_state"
+          entity: "sensor.ventilation_fault_code"
+          above: 0
       name: "Fault code"
     - type: "heading"
       heading: "Air temperatures"

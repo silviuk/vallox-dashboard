@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Colour the fault code as an error only when the code is greater than 0. On the Alarms tile and on the controller readout, 0, unknown, unavailable and empty stay in the normal text colour; the controller shows "No fault" / "Kein Fehler" when the code is 0. The alarm banner, alarm LED and exchanger warning mark were already limited to a real fault and are unchanged.
+
 ## 1.2.10
 
 - In `layout: outdoor_right`, keep the default upright heat-exchanger cell and use a point-symmetric (180°) routing: port 3 sits above the upper-left face and port 2 above the upper-right face, so those runs are vertical. Extract enters the upper-right face, crosses to the lower-left, and goes left and up to exhaust. Outdoor air goes down the right lane (F7, supply fan, pre-heater), into the lower-right face, and out of the upper-left face up to supply. The two diagonals cross at the cell centre; lines cross only inside the cell. The default drawing is unchanged.

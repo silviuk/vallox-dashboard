@@ -5,7 +5,7 @@ Query options: `?theme=dark`, `?lang=de`, `?variant=bypass`, `?variant=stopped`,
 (all three action buttons on), `?animation=on|off`, `?layout=phone` (390 px), `?layout=wide` (1280 px),
 `?view=controller` / `?view=exchanger`, `?sample=500se` (a real ValloPlus 500 SE's temperatures),
 `?exchanger=outdoor_right` (the 500 SE exchanger preset) and the single options `?exchanger_layout=`,
-`?supply_fan=` and `?post_heater=false`; combine with `&`.
+`?supply_fan=` and `?post_heater=false`; `?fault=0` or `?fault=5` (sets the fault code, shows the Alarms tiles and the controller fault readout). Combine with `&`.
 Regenerate sanitized sample data with `node tools/render/generate.mjs`.
 
 The phone preview uses a 12-column sections grid and the strategy's own

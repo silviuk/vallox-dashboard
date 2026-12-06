@@ -30,7 +30,7 @@ const TEXT = {
     temps_48h: "Air temperatures (48 h)", air_24h: "Indoor air (24 h)", activity_24h: "Activity (24 h)",
     history: "Ventilation history",
     alarms: "Alarms", filter_warning: "Filter warning", error_relay: "Error relay",
-    cell_freeze_alarm: "Cell freeze alarm", fault_code: "Fault code",
+    cell_freeze_alarm: "Cell freeze alarm", fault_code: "Fault code", no_fault: "No fault",
     alarm_alert: "The unit reports an alarm. Check the alarm tiles below.",
     boost_remaining: "Built-in boost time left", unit_setpoints: "Unit setpoints (read-only)",
     bypass_setpoint: "Bypass setpoint", preheat_setpoint: "Preheat setpoint", defrost_setpoint: "Defrost setpoint",
@@ -63,7 +63,7 @@ const TEXT = {
     temps_48h: "Lufttemperaturen (48 h)", air_24h: "Raumluft (24 h)", activity_24h: "Aktivität (24 h)",
     history: "Lüftungsverlauf",
     alarms: "Alarme", filter_warning: "Filterwarnung", error_relay: "Störmelderelais",
-    cell_freeze_alarm: "Frostalarm am Tauscher", fault_code: "Fehlercode",
+    cell_freeze_alarm: "Frostalarm am Tauscher", fault_code: "Fehlercode", no_fault: "Kein Fehler",
     alarm_alert: "Das Gerät meldet einen Alarm. Bitte die Alarmkacheln unten prüfen.",
     boost_remaining: "Geräte-Boost Restzeit", unit_setpoints: "Geräte-Sollwerte (nur Anzeige)",
     bypass_setpoint: "Bypass-Sollwert", preheat_setpoint: "Vorheiz-Sollwert", defrost_setpoint: "Abtau-Sollwert",
@@ -281,8 +281,22 @@ function alarmBanner(hass, e, t) {
 }
 
 function alarmCards(hass, e, t) {
-  return group(t.alarms, "mdi:alert", ALARM_ROLES.map((r) =>
-    tile(hass, e[r], t[r], { icon: "mdi:alert-circle-outline", color: "red" })));
+  return group(t.alarms, "mdi:alert", ALARM_ROLES.flatMap((r) => {
+    if (r !== "fault_code") return [tile(hass, e[r], t[r], { icon: "mdi:alert-circle-outline", color: "red" })];
+    if (!exists(hass, e[r])) return [];
+    const id = e[r], icon = "mdi:alert-circle-outline";
+    // Numeric sensors stay "active" at 0, so a fixed color: red would always look like a fault.
+    // Two complementary tiles: neutral for 0 / unknown / unavailable / empty, red only when > 0.
+    return [
+      tile(hass, id, t[r], { icon, ...FULL, visibility: [{ condition: "or", conditions: [
+        { condition: "state", entity: id, state: ["unknown", "unavailable", "none", ""] },
+        { condition: "numeric_state", entity: id, below: 1 },
+      ] }] }),
+      tile(hass, id, t[r], { icon, color: "red", ...FULL, visibility: [
+        { condition: "numeric_state", entity: id, above: 0 },
+      ] }),
+    ];
+  }));
 }
 
 function temperatureFlow(hass, e, t) {
@@ -425,7 +439,11 @@ function graphicModel(hass, config = {}, readout = 0) {
     readouts.push([e.efficiency ? t.efficiency : t.efficiency_est, efficiency === null ? "—" : `${Math.round(efficiency)} %`]);
   }
   if (e.boost_remaining && config.show?.boost_remaining !== false) readouts.push([t.boost_remaining, formatted("boost_remaining", ` ${t.minutes}`)]);
-  if (e.fault_code && config.show?.alarms !== false) readouts.push([t.fault_code, formatted("fault_code")]);
+  if (e.fault_code && config.show?.alarms !== false) {
+    const code = number("fault_code");
+    const fault = code !== null && code > 0;
+    readouts.push([t.fault_code, fault ? formatted("fault_code") : (code === 0 ? t.no_fault : "—"), fault ? "warning" : ""]);
+  }
   const selected = readouts.length ? ((readout % readouts.length) + readouts.length) % readouts.length : 0;
   const presets = Array.isArray(config.shower_boost_presets) ? config.shower_boost_presets : SHOWER_PRESETS;
   const preset = presets.find((p) => p && Number.isInteger(p.level) && p.level >= 1 && p.level <= 8
@@ -568,7 +586,7 @@ function renderControllerSvg(m) {
     + svgText(300, 267, e.climate ? `${m.level ?? "—"} / ${m.max}` :
       (m.fanPercentage ?? m.formatted("fan_speed", " %")), "big", "middle");
   const readout = m.readouts[m.selected];
-  if (readout) content += svgText(72, 310, readout[0], "muted") + svgText(72, 338, readout[1], "value");
+  if (readout) content += svgText(72, 310, readout[0], "muted") + svgText(72, 338, readout[1], "value" + (readout[2] ? " " + readout[2] : ""));
   if (m.readouts.length > 1) content += graphicButton(400, 286, 60, 60, g.previous, "previous", false, "▲")
     + graphicButton(472, 286, 60, 60, g.next, "next", false, "▼");
   if (m.canFan) content += graphicButton(72, 210, 76, 66, g.decrease, "decrease", !m.modes.some((v) => Number(v) < m.level), "−")

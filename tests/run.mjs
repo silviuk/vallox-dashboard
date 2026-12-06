@@ -92,6 +92,21 @@ const banner = section.cards.find((c) => c.content?.includes(labels.en.alarm_ale
 check(banner?.visibility[0].condition === "or" && banner.visibility[0].conditions.length === 4
   && banner.visibility[0].conditions.some((c) => c.condition === "numeric_state" && c.entity === roles.fault_code && c.above === 0),
   "alarm banner uses live OR conditions including fault code > 0");
+const faultTiles = section.cards.filter((c) => c.entity === roles.fault_code);
+const binaryAlarmTiles = ["filter_warning", "error_relay", "cell_freeze_alarm"]
+  .map((role) => section.cards.find((c) => c.entity === roles[role]));
+const faultNeutral = faultTiles.find((c) => c.color !== "red");
+const faultAlarm = faultTiles.find((c) => c.color === "red");
+check(faultTiles.length === 2 && faultNeutral && faultAlarm
+  && faultNeutral.grid_options.columns === 12 && faultAlarm.grid_options.columns === 12
+  && faultNeutral.visibility[0].condition === "or"
+  && faultNeutral.visibility[0].conditions.some((c) => c.condition === "state" && c.entity === roles.fault_code
+    && Array.isArray(c.state) && c.state.includes("unknown") && c.state.includes("unavailable") && c.state.includes(""))
+  && faultNeutral.visibility[0].conditions.some((c) => c.condition === "numeric_state" && c.entity === roles.fault_code && c.below === 1)
+  && faultAlarm.visibility[0].condition === "numeric_state" && faultAlarm.visibility[0].entity === roles.fault_code
+  && faultAlarm.visibility[0].above === 0
+  && binaryAlarmTiles.every((c) => c && c.color === "red" && !c.visibility),
+  "fault code tile is red only when the code is > 0; 0/unknown/unavailable stay a neutral tile; binary alarms stay red");
 check(section.cards.findIndex((c) => c.entity === roles.boost_remaining)
   === section.cards.findIndex((c) => c.entity === roles.boost_switch) + 1, "built-in boost time is next to its switch");
 check(section.cards.filter((c) => ["shower_timer", "shower_cancel"].some((r) => c.entity === roles[r]))

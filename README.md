@@ -31,7 +31,7 @@ Supported integrations (auto-discovered):
 - **Status:** supply and extract fan, pre- and post-heating, summer mode, bypass, cell state.
 - **Filter & service:** service counter or filter date, plus a warning when service is due.
 - **History:** air temperatures (48 h), indoor air (24 h) and an activity timeline (24 h).
-- **vallox2mqtt 1.2 extras (plugin 1.1.0+):** alarm tiles and a live alarm banner (filter warning, error relay, cell freeze alarm, or fault code > 0), built-in boost time remaining, and read-only unit setpoints. The raw defrost hysteresis diagnostic is excluded.
+- **vallox2mqtt 1.2 extras (plugin 1.1.0+):** alarm tiles and a live alarm banner (filter warning, error relay, cell freeze alarm, or fault code > 0), built-in boost time remaining, and read-only unit setpoints. The raw defrost hysteresis diagnostic is excluded. The fault-code tile and the controller readout use the error colour only when the code is greater than 0; 0, unknown, unavailable and empty stay neutral, and the readout then shows "No fault".
 - **Temperature flow strip:** outdoor → supply, heat recovery, extract → exhaust, when all four temperatures exist. Defaults on for units that already expose 1.2 extras; older units keep their original layout unless you opt in.
 - **Optional shower boost:** timed fan-level buttons, plus countdown and cancel while active, when the package entities exist.
 - **Optional auto humidity boost:** enable toggle and helper tiles when those helpers exist.
@@ -355,7 +355,7 @@ Windows reports reduced motion when **Animation effects** or **Animate controls 
 | Four ducts / LCD | `outdoor`, `supply`, `extract`, `exhaust` |
 | Heat recovery | `efficiency`, otherwise the guarded extract-side estimate, clamped 0–100%, only if extract minus outdoor ≥ 4 K |
 | Fans / heaters / bypass | `motor_in`, `motor_out`, `front_heating`, `post_heating`, `summer_mode` |
-| Service / alarms | `service_needed`, `filter_warning`, `error_relay`, `cell_freeze_alarm`, `fault_code` > 0 |
+| Service / alarms | `service_needed`, `filter_warning`, `error_relay`, `cell_freeze_alarm`, `fault_code` > 0 (0 / unknown / unavailable stay a neutral "No fault", not red) |
 | Built-in boost | `boost_switch`, `boost_remaining` (minutes) |
 | Optional indicators / shower | `co2`, `humidity`, `humidity_2`, `shower_boost`, `shower_active`, `shower_timer` |
 

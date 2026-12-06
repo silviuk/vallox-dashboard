@@ -235,6 +235,32 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
     "default exchanger SVG (closed and open bypass) is byte-identical to 1.2.8");
   check(sha(render("controller")) === "c488f30e0bf7c3f771807169042b7dd2d8d72a8be51acfe8b8c1947e95a24ffb",
     "default controller SVG is byte-identical to 1.2.8");
+  const faultSvg = (h, n = 0) => {
+    const m0 = model(h);
+    const i = m0.readouts.findIndex((r) => r[0] === m0.t.fault_code);
+    return api.renderControllerSvg(api.graphicModel(h, {}, i));
+  };
+  const zeroFault = faultSvg(hass);
+  check(zeroFault.includes(">No fault</text>") && zeroFault.includes('class="value" text-anchor="start">No fault</text>')
+    && !zeroFault.includes('class="value warning"') && !/class="value[^"]*warning/.test(zeroFault)
+    && model().alarm === false && !render("exchanger").includes('class="warning"'),
+    "controller shows No fault in the normal value colour when the code is 0; alarm LED stays off");
+  const raised = clone(); raised.states[roles.fault_code].state = "5";
+  const raisedSvg = faultSvg(raised);
+  check(raisedSvg.includes('class="value warning" text-anchor="start">5</text>') && !raisedSvg.includes("No fault")
+    && model(raised).alarm === true && render("exchanger", raised).includes('class="warning"'),
+    "a non-zero fault code is error-coloured on the controller and lights the alarm mark");
+  for (const empty of ["unavailable", "unknown", ""]) {
+    const blank = clone(); blank.states[roles.fault_code].state = empty;
+    const svg = faultSvg(blank);
+    check(svg.includes('class="value" text-anchor="start">—</text>') && !svg.includes('class="value warning"')
+      && model(blank).alarm === false,
+      "unavailable/unknown/empty fault code stays a neutral dash, not an alarm (" + (empty || "empty") + ")");
+  }
+  const deZero = faultSvg({ ...hass, locale: { language: "de" } });
+  check(deZero.includes(">Kein Fehler</text>") && deZero.includes('class="value" text-anchor="start">Kein Fehler</text>')
+    && !deZero.includes('class="value warning"'),
+    "German controller uses Kein Fehler in the normal value colour at code 0");
   check(render("exchanger", hass, { exchanger: { layout: "standard", supply_fan: "before_cell" } }) === crossing
     && render("exchanger", hass, { exchanger: {} }) === crossing && render("exchanger", hass, { exchanger: { post_heater: true } }) === crossing,
     "explicit standard layout, empty options and post_heater: true leave the default drawing unchanged; supply_fan is ignored in standard");
