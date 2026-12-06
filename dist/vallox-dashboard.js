@@ -374,14 +374,16 @@ const GRAPHIC_TEXT = {
     readout: "Readout", bypass: "Bypass", filter_f7: "Outdoor filter · F7", active: "Active",
     action_error: "Action failed", core_fan: "Fan speed", freeze: "Cell freeze",
     boost: "Boost", heat_action: "Heating", shower_action: "Shower", minutes: "min",
-    recovery_label: ["Heat", "recovery"], bypass_open: "Bypass open", bypass_closed: "Bypass closed" },
+    recovery_label: ["Heat", "recovery"], bypass_open: "Bypass open", bypass_closed: "Bypass closed",
+    post_heater_missing: "No post-heater is fitted" },
   de: { controller: "Digitalregler", exchanger: "Wärmetauscher", power: "Betrieb",
     heating: "Heizbetrieb", filter: "Wartung", alarm: "Alarm", previous: "Vorherige Anzeige",
     next: "Nächste Anzeige", increase: "Lüfterstufe erhöhen", decrease: "Lüfterstufe senken",
     readout: "Anzeige", bypass: "Bypass", filter_f7: "Außenfilter · F7", active: "Aktiv",
     action_error: "Aktion fehlgeschlagen", core_fan: "Lüfterleistung", freeze: "Tauscherfrost",
     boost: "Boost", heat_action: "Heizen", shower_action: "Duschen", minutes: "Min",
-    recovery_label: ["Wärmerück-", "gewinnung"], bypass_open: "Bypass offen", bypass_closed: "Bypass geschlossen" },
+    recovery_label: ["Wärmerück-", "gewinnung"], bypass_open: "Bypass offen", bypass_closed: "Bypass geschlossen",
+    post_heater_missing: "Kein Nachheizregister eingebaut" },
 };
 const escapeGraphic = (value) => String(value).replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -525,10 +527,10 @@ const graphicSurfaceScheme = (color) => {
 };
 const svgText = (x, y, text, cls = "", anchor = "start") =>
   `<text x="${x}" y="${y}" class="${cls}" text-anchor="${anchor}">${escapeGraphic(text)}</text>`;
-function graphicButton(x, y, w, h, label, action, disabled = false, glyph = label, pressed = null) {
+function graphicButton(x, y, w, h, label, action, disabled = false, glyph = label, pressed = null, title = "") {
   return `<g role="button" tabindex="${disabled ? -1 : 0}" aria-label="${escapeGraphic(label)}" aria-disabled="${disabled}"${
     pressed === null ? "" : ` aria-pressed="${pressed}"`} data-action="${action}">
-    <rect class="button${pressed ? " on" : ""}" x="${x}" y="${y}" width="${w}" height="${h}" rx="12"/>
+    ${title ? `<title>${escapeGraphic(title)}</title>` : ""}<rect class="button${pressed ? " on" : ""}" x="${x}" y="${y}" width="${w}" height="${h}" rx="12"/>
     ${["increase", "decrease"].includes(action)
       ? `<path class="control-symbol" d="M${x + w / 2 - 16} ${y + h / 2}h32${action === "increase" ? `M${x + w / 2} ${y + h / 2 - 16}v32` : ""}"/>`
       : svgText(x + w / 2, y + h / 2 + 7, glyph, "", "middle")}</g>`;
@@ -575,11 +577,13 @@ function renderControllerSvg(m) {
   const actions = [];
   if (e.boost_switch) actions.push([m.boost ? `${g.boost} ${e.boost_remaining && m.config.show?.boost_remaining !== false ? m.formatted("boost_remaining", ` ${g.minutes}`) : g.active}` : g.boost, "boost",
     m.boost || !graphicAvailable(m.hass?.states[e.boost_switch]), m.boost]);
-  if (m.canHeat) actions.push([g.heat_action, "heat", false, m.heating]);
+  const noPost = !graphicExchangerOptions(m.config.exchanger).post_heater;
+  if (m.canHeat) actions.push([noPost ? t.post_heating : g.heat_action, "heat", noPost, noPost ? false : m.heating,
+    noPost ? g.post_heater_missing : ""]);
   if (e.shower_boost && m.preset && m.config.show?.shower_boost !== false) actions.push([g.shower_action, "shower",
     !graphicAvailable(m.hass.states[e.shower_boost]), m.shower]);
-  content += '<g class="actions">' + actions.map(([label, action, disabled, pressed]) =>
-    graphicButton(48 + actions.findIndex((item) => item[1] === action) * 172, actionsY, 160, 82, label, action, disabled, label, pressed)).join("") + '</g>';
+  content += '<g class="actions">' + actions.map(([label, action, disabled, pressed, title]) =>
+    graphicButton(48 + actions.findIndex((item) => item[1] === action) * 172, actionsY, 160, 82, label, action, disabled, label, pressed, title)).join("") + '</g>';
   return graphicSvg(g.controller, content, m.duration, height);
 }
 
@@ -775,7 +779,7 @@ class ValloxGraphicCard extends HTMLElement {
     if (action === "boost" && e.boost_switch && !m.boost && graphicAvailable(this._hass.states[e.boost_switch])) {
       call = ["switch", "turn_on", { entity_id: e.boost_switch }];
     }
-    if (action === "heat" && m.canHeat) call = ["climate", "set_hvac_mode",
+    if (action === "heat" && m.canHeat && graphicExchangerOptions(m.config.exchanger).post_heater) call = ["climate", "set_hvac_mode",
       { entity_id: e.climate, hvac_mode: m.value("climate") === "heat" ? "fan_only" : "heat" }];
     if (action === "shower" && e.shower_boost && m.preset && m.config.show?.shower_boost !== false
         && graphicAvailable(this._hass.states[e.shower_boost])) {

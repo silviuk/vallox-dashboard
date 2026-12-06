@@ -242,7 +242,7 @@ view: controller   # or exchanger
 # exchanger:                 # optional, see "Exchanger layout options"
 #   layout: standard         # standard | outdoor_right
 #   supply_fan: after_cell   # after_cell | before_cell (outdoor_right only)
-#   post_heater: true        # false hides the post-heater and its controller LED
+#   post_heater: true        # false: hide zigzag + LED; disable Post-heating button
 # entities:
 #   outdoor: sensor.my_outdoor_temperature
 ```
@@ -276,7 +276,7 @@ The LCD shows fan speed with adjacent −/+ controls. On vallox2mqtt those call 
 Boost, Heating and Shower light up with a soft accent fill (`aria-pressed`) while that mode is active:
 
 - **Boost** calls only `switch.turn_on` on the boost/fireplace switch. It stays lit, and disabled, while that switch is on or `boost_remaining` is greater than zero, because vallox2mqtt cannot cancel built-in boost from Home Assistant. Remaining minutes appear on the button when that sensor exists.
-- **Heating** toggles `climate` between `heat` and `fan_only`, only when both modes are advertised, and lights up while the climate entity is in `heat`.
+- **Heating** toggles `climate` between `heat` and `fan_only`, only when both modes are advertised, and lights up while the climate entity is in `heat`. That mode only enables the L2 post-heater, so on a unit without one the button does nothing useful. With `exchanger.post_heater: false` the button stays visible, is relabelled **Post-heating** (German **Nachheizung**), and is disabled, with a tooltip that no post-heater is fitted.
 - **Shower** starts the first valid `shower_boost_presets` entry (default 15 minutes at level 6) when the package script exists, and lights up while `shower_active` is on or the shower timer is `active`.
 
 All writes need a click, tap, or Enter/Space; no service is called while rendering. The three buttons stay in one row and remain tappable on a phone.
@@ -302,7 +302,7 @@ The default drawing (`standard`) is an abstract ValloPlus-style front view. Real
 |---|---|---|
 | `layout` | `standard`, `outdoor_right` | `standard`: ducts left to right are 4 exhaust, 1 outdoor, 2 extract, 3 supply. `outdoor_right`: 4 exhaust, 3 supply, 2 extract, 1 outdoor, with outdoor air entering on the right and the cell flow mirrored so that no lanes cross. Port numbers stay with their roles. F7 stays on the outdoor lane and G3 on the extract lane. |
 | `supply_fan` | `after_cell`, `before_cell` | Only used with `layout: outdoor_right`. `before_cell` puts the supply fan on the outdoor lane, ahead of the pre-heater and the cell; the extract fan stays after the cell on the exhaust lane. `after_cell` puts it on the supply lane. |
-| `post_heater` | `true`, `false` | `false` hides the post-heater zigzag in the exchanger and the Post-heating LED in the controller, whatever the `post_heating` entity reports. Use it for units that only have a pre-heater (`front_heating`). To drop only the exchanger zigzag, or to hide a heater entirely, you can also set the role to `null` in `entities`. |
+| `post_heater` | `true`, `false` | `false` is for units that only have a pre-heater (`front_heating`). It hides the post-heater zigzag in the exchanger and the Post-heating LED in the controller, whatever the `post_heating` entity reports. The controller Heating button stays in place, but is relabelled **Post-heating** / **Nachheizung**, greyed out and not clickable, with a tooltip that no post-heater is fitted (EN: “No post-heater is fitted”; DE: “Kein Nachheizregister eingebaut”). Heating mode only enables the L2 post-heater, so on those units the button would otherwise do nothing. To drop only the zigzag, or to hide a heater entity entirely, you can also set the role to `null` in `entities`. |
 
 For example, a Vallox ValloPlus 500 SE with a pre-heater only, outdoor air on the right-hand duct and the supply fan ahead of the cell:
 

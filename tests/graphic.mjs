@@ -233,6 +233,8 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
   check(sha(crossing) === "9c313c9dd92d0d177c1a8b5c1218ca0fb0a543fd7de66dd2300b8bb0982668a5" && sha(summer) === "6d4a5442d0166456182a0d82f956522987f2076edbf6968877461a68526d57ca",
     "default exchanger SVG (closed and open bypass) is byte-identical to 1.2.8");
+  check(sha(render("controller")) === "c488f30e0bf7c3f771807169042b7dd2d8d72a8be51acfe8b8c1947e95a24ffb",
+    "default controller SVG is byte-identical to 1.2.8");
   check(render("exchanger", hass, { exchanger: { layout: "standard", supply_fan: "before_cell" } }) === crossing
     && render("exchanger", hass, { exchanger: {} }) === crossing && render("exchanger", hass, { exchanger: { post_heater: true } }) === crossing,
     "explicit standard layout, empty options and post_heater: true leave the default drawing unchanged; supply_fan is ignored in standard");
@@ -244,9 +246,26 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   check(render("exchanger", postOn, { exchanger: { post_heater: false } }) === noPost
     && render("exchanger", postOn).includes('data-heater="post_heating" class="heater hot"'),
     "post_heater: false ignores post-heating state; default still lights it");
-  check(!render("controller", postOn, { exchanger: { post_heater: false } }).includes(model(postOn).t.post_heating)
-    && render("controller", postOn).includes(model(postOn).t.post_heating),
+  const postLed = (svg) => /<circle[^>]*class="led[^"]*"[^>]*><title>(?:Post-heating|Nachheizung)<\/title><\/circle>/.test(svg);
+  const noPostCtrl = render("controller", postOn, { exchanger: { post_heater: false } });
+  const heatBtn = (svg) => svg.match(/<g role="button"[^>]*data-action="heat"[^>]*>[\s\S]*?<\/g>/)?.[0] || "";
+  check(!postLed(noPostCtrl) && postLed(render("controller", postOn)),
     "post_heater: false also drops the post-heating LED from the controller");
+  check(heatBtn(noPostCtrl).includes("aria-disabled=\"true\"") && heatBtn(noPostCtrl).includes("tabindex=\"-1\"")
+    && heatBtn(noPostCtrl).includes("<title>No post-heater is fitted</title>")
+    && heatBtn(noPostCtrl).includes(">Post-heating</text>") && heatBtn(noPostCtrl).includes('aria-label="Post-heating"')
+    && !heatBtn(noPostCtrl).includes('class="button on"') && heatBtn(noPostCtrl).includes('aria-pressed="false"')
+    && heatBtn(render("controller")).includes('aria-label="Heating"') && heatBtn(render("controller")).includes("aria-disabled=\"false\""),
+    "post_heater: false keeps a disabled Post-heating button with a tooltip; default stays Heating and enabled");
+  const noPostDe = render("controller", { ...hass, locale: { language: "de" } }, { exchanger: { post_heater: false } });
+  check(heatBtn(noPostDe).includes(">Nachheizung</text>") && heatBtn(noPostDe).includes("<title>Kein Nachheizregister eingebaut</title>")
+    && heatBtn(noPostDe).includes("aria-disabled=\"true\""),
+    "post_heater: false uses German Post-heating label and missing-heater tooltip");
+  const heated = clone(); heated.states[roles.climate].state = "heat";
+  check(heatBtn(render("controller", heated, { exchanger: { post_heater: false } })).includes('aria-pressed="false"')
+    && !heatBtn(render("controller", heated, { exchanger: { post_heater: false } })).includes('class="button on"')
+    && heatBtn(render("controller", heated)).includes('aria-pressed="true"'),
+    "disabled Post-heating button stays unlit even when climate is in heat");
   const opts = api.graphicExchangerOptions;
   check(JSON.stringify(opts()) === '{"layout":"standard","supply_fan":"after_cell","post_heater":true}'
     && JSON.stringify(opts({ layout: "bogus", supply_fan: 3, post_heater: "no" })) === JSON.stringify(opts())
@@ -462,6 +481,13 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   check(calls.pop()?.[2].hvac_mode === "heat", "heat toggle from fan_only");
   live.states[roles.climate].state = "heat"; card.hass = live; await card._action("heat");
   check(calls.pop()?.[2].hvac_mode === "fan_only", "heat toggle back to fan_only");
+  live.states[roles.climate].state = "fan_only";
+  card.setConfig({ view: "controller", exchanger: { post_heater: false } }); card.hass = live;
+  await card._action("heat");
+  check(calls.length === 0 && html.includes('data-action="heat"') && html.includes("aria-disabled=\"true\"")
+    && html.includes("Post-heating") && html.includes("No post-heater is fitted"),
+    "post_heater: false blocks the heat service and renders a disabled Post-heating button");
+  card.setConfig({ view: "controller" }); card.hass = live;
   live.states[roles.climate].attributes.hvac_modes = ["fan_only"]; card.hass = live; await card._action("heat");
   check(calls.length === 0, "unsupported heat mode cannot be called");
   await card._action("shower");
