@@ -112,8 +112,8 @@
         const domain = (config.entity || "").split(".")[0];
         // Match HA tiles: a configured colour applies when the entity is active.
         // Binary sensors stay neutral when off; numeric sensors (the red fault tile) stay coloured.
-        const accent = !!config.color && !["off", "unavailable", "unknown", ""].includes(state)
-          && (domain.startsWith("binary_") || domain === "switch" ? state === "on" : true);
+        const isToggle = domain === "binary_sensor" || domain === "switch";
+        const accent = !!config.color && (isToggle ? state === "on" : !["unavailable", "unknown", ""].includes(state));
         if (config.color) card.style.setProperty("--tile-color", config.color === "red" ? "var(--error-color,#db625a)" : config.color);
         card.innerHTML = `<div class="icon${accent ? " accent" : ""}"></div><div class="meta"><div class="name"></div><div class="state${accent ? " accent" : ""}"></div></div>`;
         card.querySelector(".name").textContent = config.name || config.entity;
