@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/silviuk/vallox-dashboard.svg)](https://github.com/silviuk/vallox-dashboard/releases)
 [![Validate](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml/badge.svg)](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml)
 
-A Lovelace UI for **Vallox ventilation units** (MVHR / heat-recovery ventilation). Current release: **1.2.8**.
+A Lovelace UI for **Vallox ventilation units** (MVHR / heat-recovery ventilation). Current release: **1.2.9**.
 
 | Light theme (desktop) | Dark theme (phone) |
 |---|---|
@@ -23,7 +23,7 @@ Supported integrations (auto-discovered):
 
 ## What you get
 
-- **Graphic dashboard (recommended, 1.2.8):** a wall-controller card (status LEDs, fan speed +/−, Boost / Heating / Shower) and an animated ValloPlus-style heat-exchanger diagram. Enable it with `style: graphic`. The `animation` option is `auto`, `on` or `off`.
+- **Graphic dashboard (recommended, 1.2.9):** a wall-controller card (status LEDs, fan speed +/−, Boost / Heating / Shower) and an animated ValloPlus-style heat-exchanger diagram. Enable it with `style: graphic`. The `animation` option is `auto`, `on` or `off`.
 - **Controls:** fan speed (vallox2mqtt modes 1–8, or core profiles and fan speed), heating mode, and the boost/fireplace switch.
 - **Air temperatures:** outdoor, supply, extract and exhaust, with colour-coded icons.
 - **Heat recovery:** the unit's efficiency sensor when present; otherwise a guarded estimate `(extract − exhaust) ÷ (extract − outdoor)`, shown only when extract minus outdoor is at least **4 K**, clamped to 0–100%.
@@ -105,6 +105,7 @@ All options are optional and work for every strategy type.
 | `entities` | auto | Override or add entities by role, e.g. `outdoor: sensor.my_outdoor_temp`. Set a role to `null` to hide it. |
 | `show` | see below | Turn each group off independently. Existing groups are unaffected. |
 | `shower_boost_presets` | 15 min L6, 15 min L7, 30 min L6, 30 min L7 | List of `{minutes, level}` objects. Whole minutes 1–120 and fan levels 1–8; invalid entries are skipped. `[]` removes preset buttons. Your script must support the chosen values. |
+| `exchanger` | see below | Graphic style only. Adapts the exchanger drawing to your unit: `layout`, `supply_fan` and `post_heater` (see [Exchanger layout options](#exchanger-layout-options)). Omit it to keep the default drawing. |
 | `animation` | `auto` | Graphic style only. `auto` plays the airflow and fan animation unless the device asks for reduced motion; `on` always plays it; `off` never does and shows static flow-direction arrows instead. |
 
 Roles for `entities`: `climate`, `fan`, `boost_switch`, `switch_type`, `profile`, `profile_duration`, `fan_speed`,
@@ -238,6 +239,10 @@ view: controller   # or exchanger
 # device_id: your_device_id
 # name: Ventilation
 # show_status: true          # exchanger only; default true
+# exchanger:                 # optional, see "Exchanger layout options"
+#   layout: standard         # standard | outdoor_right
+#   supply_fan: after_cell   # after_cell | before_cell (outdoor_right only)
+#   post_heater: true        # false: hide zigzag + LED; disable Post-heating button
 # entities:
 #   outdoor: sensor.my_outdoor_temperature
 ```
@@ -271,7 +276,7 @@ The LCD shows fan speed with adjacent −/+ controls. On vallox2mqtt those call 
 Boost, Heating and Shower light up with a soft accent fill (`aria-pressed`) while that mode is active:
 
 - **Boost** calls only `switch.turn_on` on the boost/fireplace switch. It stays lit, and disabled, while that switch is on or `boost_remaining` is greater than zero, because vallox2mqtt cannot cancel built-in boost from Home Assistant. Remaining minutes appear on the button when that sensor exists.
-- **Heating** toggles `climate` between `heat` and `fan_only`, only when both modes are advertised, and lights up while the climate entity is in `heat`.
+- **Heating** toggles `climate` between `heat` and `fan_only`, only when both modes are advertised, and lights up while the climate entity is in `heat`. That mode only enables the L2 post-heater, so on a unit without one the button does nothing useful. With `exchanger.post_heater: false` the button stays visible, is relabelled **Post-heating** (German **Nachheizung**), and is disabled, with a tooltip that no post-heater is fitted.
 - **Shower** starts the first valid `shower_boost_presets` entry (default 15 minutes at level 6) when the package script exists, and lights up while `shower_active` is on or the shower timer is `active`.
 
 All writes need a click, tap, or Enter/Space; no service is called while rendering. The three buttons stay in one row and remain tappable on a phone.
@@ -288,6 +293,41 @@ The diagram is an abstract front-view of a ValloPlus-style unit, with Modell R d
 - Bypass follows the summer-mode sensor. When it is open, the recovery badge is hidden and supply takes a clear bottom route around the cell, with one right-angle crossing of the exhaust lane.
 
 Airflow dashes and fans animate at a speed that follows fan level, and stop when the unit or the corresponding motor is off. If the browser or OS asks for reduced motion, or you set `animation: off`, the dashes freeze and static arrowheads still show the flow direction.
+
+### Exchanger layout options
+
+The default drawing (`standard`) is an abstract ValloPlus-style front view. Real units differ in where the ducts sit, where the supply fan is and whether a post-heater is fitted, so three optional keys under `exchanger:` adapt it. They work on the strategy (passed to both graphic cards) and on a direct `custom:vallox-graphic-card`. Without them the drawing is unchanged.
+
+| Key | Values (default first) | Effect |
+|---|---|---|
+| `layout` | `standard`, `outdoor_right` | `standard`: ducts left to right are 4 exhaust, 1 outdoor, 2 extract, 3 supply. `outdoor_right`: 4 exhaust, 3 supply, 2 extract, 1 outdoor, with outdoor air entering on the right and the cell flow mirrored so that no lanes cross. Port numbers stay with their roles. F7 stays on the outdoor lane and G3 on the extract lane. |
+| `supply_fan` | `after_cell`, `before_cell` | Only used with `layout: outdoor_right`. `before_cell` puts the supply fan on the outdoor lane, ahead of the pre-heater and the cell; the extract fan stays after the cell on the exhaust lane. `after_cell` puts it on the supply lane. |
+| `post_heater` | `true`, `false` | `false` is for units that only have a pre-heater (`front_heating`). It hides the post-heater zigzag in the exchanger and the Post-heating LED in the controller, whatever the `post_heating` entity reports. The controller Heating button stays in place, but is relabelled **Post-heating** / **Nachheizung**, greyed out and not clickable, with a tooltip that no post-heater is fitted (EN: “No post-heater is fitted”; DE: “Kein Nachheizregister eingebaut”). Heating mode only enables the L2 post-heater, so on those units the button would otherwise do nothing. To drop only the zigzag, or to hide a heater entity entirely, you can also set the role to `null` in `entities`. |
+
+For example, a Vallox ValloPlus 500 SE with a pre-heater only, outdoor air on the right-hand duct and the supply fan ahead of the cell:
+
+```yaml
+type: custom:vallox-graphic-card
+view: exchanger
+exchanger:
+  layout: outdoor_right
+  supply_fan: before_cell
+  post_heater: false
+```
+
+or on the strategy:
+
+```yaml
+strategy:
+  type: custom:vallox-ventilation
+  style: graphic
+  exchanger:
+    layout: outdoor_right
+    supply_fan: before_cell
+    post_heater: false
+```
+
+In `outdoor_right`, the pre-heater sits on the outdoor lane in front of the cell, the heat-recovery badge moves beside the cell on the right, and the open bypass runs down the right, under the cell and up the supply lane, crossing the exhaust lane once at a right angle. The card shows an error for invalid values; the strategy ignores them. Preview both drawings offline with `tools/render/index.html?sample=500se&exchanger=outdoor_right` and `node tools/render/capture-layout.mjs <out-dir>`.
 
 ### Layout, theme and motion
 
@@ -330,6 +370,7 @@ component orientation; no manual or GPL Helios/Vallox artwork or code is include
 
 ### Recent graphic updates
 
+- **1.2.9** — Optional `exchanger:` layout for units such as the ValloPlus 500 SE, and a disabled Post-heating button when no post-heater is fitted.
 - **1.2.8** — Drop the heading status badge that Home Assistant showed as "A/C" (this is a ventilation unit).
 - **1.2.7** — Brighter F7/G3 labels, duct numbers and filter pleats in dark mode.
 - **1.2.6** — `animation: auto|on|off`, static arrows under reduced motion, and lit Boost/Heating/Shower buttons.

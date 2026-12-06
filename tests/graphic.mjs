@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import crypto from "node:crypto";
 
 export async function testGraphic({ api, defined, hass, roles, check, context, vm }) {
   const css = vm.runInContext("GRAPHIC_CSS", context);
@@ -227,6 +228,134 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
     .replace('"M170 300V574H480"', '"M250 330L300 310L380 378V460L350 498"');
   check(vm.runInContext("(" + beforeBypassFix + ")", context)(model()) === crossing,
     "winter SVG remains byte-identical to before the bypass fix");
+
+  // ---- Exchanger layout options (exchanger.layout / supply_fan / post_heater) ----
+  const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
+  check(sha(crossing) === "9c313c9dd92d0d177c1a8b5c1218ca0fb0a543fd7de66dd2300b8bb0982668a5" && sha(summer) === "6d4a5442d0166456182a0d82f956522987f2076edbf6968877461a68526d57ca",
+    "default exchanger SVG (closed and open bypass) is byte-identical to 1.2.8");
+  check(sha(render("controller")) === "c488f30e0bf7c3f771807169042b7dd2d8d72a8be51acfe8b8c1947e95a24ffb",
+    "default controller SVG is byte-identical to 1.2.8");
+  check(render("exchanger", hass, { exchanger: { layout: "standard", supply_fan: "before_cell" } }) === crossing
+    && render("exchanger", hass, { exchanger: {} }) === crossing && render("exchanger", hass, { exchanger: { post_heater: true } }) === crossing,
+    "explicit standard layout, empty options and post_heater: true leave the default drawing unchanged; supply_fan is ignored in standard");
+  const noPost = render("exchanger", hass, { exchanger: { post_heater: false } });
+  check(!noPost.includes('data-heater="post_heating"') && noPost.includes('data-heater="front_heating"')
+    && crossing.replace(/<g data-on-stream="supply"><title>[^<]*<\/title><path data-heater="post_heating"[^>]*\/><\/g>/, "") === noPost && roles.post_heating,
+    "post_heater: false hides the post-heater zigzag even though the entity exists");
+  const postOn = clone(); postOn.states[roles.post_heating].state = "on";
+  check(render("exchanger", postOn, { exchanger: { post_heater: false } }) === noPost
+    && render("exchanger", postOn).includes('data-heater="post_heating" class="heater hot"'),
+    "post_heater: false ignores post-heating state; default still lights it");
+  const postLed = (svg) => /<circle[^>]*class="led[^"]*"[^>]*><title>(?:Post-heating|Nachheizung)<\/title><\/circle>/.test(svg);
+  const noPostCtrl = render("controller", postOn, { exchanger: { post_heater: false } });
+  const heatBtn = (svg) => svg.match(/<g role="button"[^>]*data-action="heat"[^>]*>[\s\S]*?<\/g>/)?.[0] || "";
+  check(!postLed(noPostCtrl) && postLed(render("controller", postOn)),
+    "post_heater: false also drops the post-heating LED from the controller");
+  check(heatBtn(noPostCtrl).includes("aria-disabled=\"true\"") && heatBtn(noPostCtrl).includes("tabindex=\"-1\"")
+    && heatBtn(noPostCtrl).includes("<title>No post-heater is fitted</title>")
+    && heatBtn(noPostCtrl).includes(">Post-heating</text>") && heatBtn(noPostCtrl).includes('aria-label="Post-heating"')
+    && !heatBtn(noPostCtrl).includes('class="button on"') && heatBtn(noPostCtrl).includes('aria-pressed="false"')
+    && heatBtn(render("controller")).includes('aria-label="Heating"') && heatBtn(render("controller")).includes("aria-disabled=\"false\""),
+    "post_heater: false keeps a disabled Post-heating button with a tooltip; default stays Heating and enabled");
+  const noPostDe = render("controller", { ...hass, locale: { language: "de" } }, { exchanger: { post_heater: false } });
+  check(heatBtn(noPostDe).includes(">Nachheizung</text>") && heatBtn(noPostDe).includes("<title>Kein Nachheizregister eingebaut</title>")
+    && heatBtn(noPostDe).includes("aria-disabled=\"true\""),
+    "post_heater: false uses German Post-heating label and missing-heater tooltip");
+  const heated = clone(); heated.states[roles.climate].state = "heat";
+  check(heatBtn(render("controller", heated, { exchanger: { post_heater: false } })).includes('aria-pressed="false"')
+    && !heatBtn(render("controller", heated, { exchanger: { post_heater: false } })).includes('class="button on"')
+    && heatBtn(render("controller", heated)).includes('aria-pressed="true"'),
+    "disabled Post-heating button stays unlit even when climate is in heat");
+  const opts = api.graphicExchangerOptions;
+  check(JSON.stringify(opts()) === '{"layout":"standard","supply_fan":"after_cell","post_heater":true}'
+    && JSON.stringify(opts({ layout: "bogus", supply_fan: 3, post_heater: "no" })) === JSON.stringify(opts())
+    && opts({ layout: "outdoor_right", supply_fan: "before_cell", post_heater: false }).post_heater === false,
+    "exchanger options default to the current drawing and ignore invalid values outside strict mode");
+  for (const bad of [{ layout: "x" }, { supply_fan: "x" }, { post_heater: "false" }, "outdoor_right", [] ]) {
+    let threw = false;
+    try { new (defined["vallox-graphic-card"])().setConfig({ view: "exchanger", exchanger: bad }); } catch { threw = true; }
+    check(threw, "card rejects invalid exchanger option " + JSON.stringify(bad));
+  }
+  const preset = { layout: "outdoor_right", supply_fan: "before_cell", post_heater: false };
+  for (const builder of [api.buildSection, api.buildView]) {
+    const result = builder(hass, { style: "graphic", exchanger: { ...preset, layout: "bogus" } });
+    const gcards = (result.cards || result.sections[0].cards).filter((c) => c.type === "custom:vallox-graphic-card");
+    check(gcards.length === 2 && gcards.every((c) => JSON.stringify(c.exchanger) === JSON.stringify({ ...opts(preset), layout: "standard" })),
+      builder.name + ": strategy passes sanitised exchanger options to both graphic cards");
+    const plain = (builder(hass, { style: "graphic" }).cards || builder(hass, { style: "graphic" }).sections[0].cards)
+      .filter((c) => c.type === "custom:vallox-graphic-card");
+    check(plain.every((c) => !("exchanger" in c)), builder.name + ": no exchanger key without the option");
+  }
+
+  // Geometry helpers: parse the M/H/V/L lane paths and count proper crossings.
+  const segmentsOf = (d) => {
+    const out = []; let x = 0, y = 0;
+    for (const [, cmd, arg] of d.matchAll(/([MHVL])([^MHVL]*)/g)) {
+      const n = arg.trim().split(/[ ,]+/).filter(Boolean).map(Number);
+      if (cmd === "M") [x, y] = n;
+      else { const nx = cmd === "H" ? n[0] : cmd === "V" ? x : n[0], ny = cmd === "V" ? n[0] : cmd === "H" ? y : n[1];
+        out.push([x, y, nx, ny]); x = nx; y = ny; }
+    }
+    return out;
+  };
+  const cross = (a, b) => {
+    const o = (px, py, qx, qy, rx, ry) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
+    return o(a[0], a[1], a[2], a[3], b[0], b[1]) * o(a[0], a[1], a[2], a[3], b[2], b[3]) < 0
+      && o(b[0], b[1], b[2], b[3], a[0], a[1]) * o(b[0], b[1], b[2], b[3], a[2], a[3]) < 0;
+  };
+  const lanes = (svg) => [...svg.matchAll(/<g style=""><path class="pipe[^"]*" d="([^"]+)"/g)].map((m) => m[1]);
+  const crossings = (svg) => {
+    const ps = lanes(svg).map(segmentsOf); let n = 0;
+    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++)
+      for (const a of ps[i]) for (const b of ps[j]) if (cross(a, b)) n++;
+    return n;
+  };
+  const onPath = (svg, stream, px, py) => segmentsOf(svg.match(new RegExp('data-stream="' + stream + '"[^>]*d="([^"]+)"'))[1])
+    .some(([x1, y1, x2, y2]) => px >= Math.min(x1, x2) - 0.1 && px <= Math.max(x1, x2) + 0.1 && py >= Math.min(y1, y2) - 0.1 && py <= Math.max(y1, y2) + 0.1);
+
+  const right = render("exchanger", hass, { exchanger: preset });
+  check([...right.matchAll(/data-port="(\d)"/g)].map((p) => p[1]).join("") === "4321"
+    && [...right.matchAll(/data-duct="(\w+)" data-port="\d"><path class="duct" d="M(\d+)/g)].map((p) => p[1] + (Number(p[2]) + 22)).join() === "exhaust80,supply210,extract370,outdoor510",
+    "outdoor_right: ducts run exhaust, supply, extract, outdoor with outdoor rightmost");
+  check(['exhaust', 'supply', 'extract', 'outdoor'].every((r) => right.includes('data-temperature="' + r + '"')) && /data-temperature="outdoor"[^]*?↓/.test(right)
+    && /data-temperature="supply"[^]*?↑/.test(right) && /data-temperature="extract"[^]*?↓/.test(right) && /data-temperature="exhaust"[^]*?↑/.test(right),
+    "outdoor_right: temperatures and flow arrows stay with their ducts");
+  check(right.includes('d="M510 194V330H350"') && right.includes('d="M370 194V270H250V330"') && right.includes('d="M250 498H150V300H210V194"')
+    && right.includes('d="M350 498V584H80V194"') && right.includes('d="M250 330L350 498"') && right.includes('d="M350 330L250 498"'),
+    "outdoor_right: lanes join mirrored cell faces");
+  check(crossings(right) === 0 && crossings(crossing) === 0, "outdoor_right and default winter lanes never cross outside the cell");
+  check(right.includes('data-filter="F7" data-on-stream="supply"') && right.includes('data-filter="G3" data-on-stream="extract"')
+    && onPath(right, "outdoor", 510, 236) && onPath(right, "extract", 370, 236),
+    "outdoor_right: F7 stays on the outdoor/supply side and G3 on the extract lane");
+  check(right.includes('data-fan="motor_in" data-on-stream="supply" transform="translate(510 298)"') && onPath(right, "outdoor", 510, 298)
+    && right.includes('data-fan="motor_out" data-on-stream="extract" transform="translate(80 500)"') && onPath(right, "exhaust", 80, 500),
+    "outdoor_right: supply fan sits before the cell, extract fan after the cell on the exhaust lane");
+  check(right.includes('d="M420 309l-10 7 20 7 -20 7 20 7 -20 7 10 7"') && onPath(right, "outdoor", 420, 330)
+    && !right.includes('data-heater="post_heating"'),
+    "outdoor_right preset: pre-heater on the outdoor lane before the cell, no post-heater");
+  const after = render("exchanger", hass, { exchanger: { layout: "outdoor_right", supply_fan: "after_cell" } });
+  check(after.includes('translate(150 420)') && !after.includes('translate(510 298)') && after.includes('data-heater="post_heating"')
+    && crossings(after) === 0, "outdoor_right with supply_fan: after_cell puts the fan on the supply lane and keeps the post-heater");
+  check(right.includes('x="412" y="486" width="112" height="54"') && right.includes('aria-label="Heat recovery"')
+    && right.includes('cx="420" cy="560"'), "outdoor_right: recovery badge and bypass flap clear of the exhaust lane");
+  const rightSummer = render("exchanger", bypass, { exchanger: preset });
+  check(rightSummer.includes('data-bypass="open"') && rightSummer.includes('data-bypass-route="supply"')
+    && rightSummer.includes('d="M510 194V330H470"') && rightSummer.includes('d="M470 330V560H150"') && rightSummer.includes('d="M150 560V300H210V194"')
+    && rightSummer.includes('data-cell-stream="extract"') && !rightSummer.includes('data-cell-stream="supply"')
+    && !rightSummer.includes('aria-label="Heat recovery"') && crossings(rightSummer) === 1,
+    "outdoor_right bypass: lane runs around the cell and crosses the exhaust lane exactly once");
+  const sx = segmentsOf("M470 330V560H150"), ex = segmentsOf("M350 498V584H80V194");
+  check(sx.some((a) => ex.some((b) => cross(a, b) && (a[0] === a[2]) !== (b[0] === b[2]))), "bypass crossing is a right angle");
+  const allOff = clone(); allOff.states[roles.status].state = "off";
+  const rightStopped = render("exchanger", allOff, { exchanger: preset });
+  check(!rightStopped.includes('class="spin"') && [...rightStopped.matchAll(/class="flow[^"]*"/g)].every((f) => f[0].includes("stopped")),
+    "outdoor_right: stopped unit freezes flows and fans");
+  check(right.includes("var(--surface)") && right.match(/viewBox="0 0 600 \d+"/) && render("exchanger", hass, { exchanger: preset, animation: "off" }).includes('id="flow-arrow-cold"'),
+    "outdoor_right keeps theme variables, the 600 px viewBox and static flow arrows when animation is off");
+  const de = render("exchanger", { ...hass, locale: { language: "de" } }, { exchanger: preset });
+  check(de.includes("Wärmerück-") && de.includes("gewinnung"), "outdoor_right: German labels render");
+  const sparse = render("exchanger", hass, { exchanger: preset, entities: { motor_in: null, motor_out: null, front_heating: null, summer_mode: null, efficiency: null } });
+  check(sparse.includes('data-duct="outdoor"') && !sparse.includes('data-fan='), "outdoor_right: missing fan/heater/bypass roles are omitted without error");
   const texts = JSON.parse(vm.runInContext("JSON.stringify(GRAPHIC_TEXT)", context));
   check(JSON.stringify(Object.keys(texts.en).sort()) === JSON.stringify(Object.keys(texts.de).sort())
     && Object.values(texts.de).every(Boolean), "graphic EN/DE label parity");
@@ -352,6 +481,13 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   check(calls.pop()?.[2].hvac_mode === "heat", "heat toggle from fan_only");
   live.states[roles.climate].state = "heat"; card.hass = live; await card._action("heat");
   check(calls.pop()?.[2].hvac_mode === "fan_only", "heat toggle back to fan_only");
+  live.states[roles.climate].state = "fan_only";
+  card.setConfig({ view: "controller", exchanger: { post_heater: false } }); card.hass = live;
+  await card._action("heat");
+  check(calls.length === 0 && html.includes('data-action="heat"') && html.includes("aria-disabled=\"true\"")
+    && html.includes("Post-heating") && html.includes("No post-heater is fitted"),
+    "post_heater: false blocks the heat service and renders a disabled Post-heating button");
+  card.setConfig({ view: "controller" }); card.hass = live;
   live.states[roles.climate].attributes.hvac_modes = ["fan_only"]; card.hass = live; await card._action("heat");
   check(calls.length === 0, "unsupported heat mode cannot be called");
   await card._action("shower");
