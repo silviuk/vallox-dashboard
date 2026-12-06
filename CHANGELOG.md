@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Setup wizard.** The strategies now register with Home Assistant 2026.5+ (dashboards) and 2026.11+ (sections) and open a five-step wizard (integration, unit name and model, heaters, entities, review) before a dashboard is created; the graphic card gets a form editor. It writes the new optional keys `backend`, `model`, `model_name` and `heaters` (`pre`, `post`). Existing configurations are unchanged.
+- **Heaters.** `heaters.post: none | electric | water` and `heaters.pre` hide what is not installed (LED, heater symbol, tiles, history, targets). A water coil gets a drop symbol and water-heater frost wording on the Alarm LED tooltip and the error relay tile; other types never show it.
+- **Models.** Presets for ValloPlus 500 SE R and L, Vallox SE, Vallox MV and generic set the exchanger layout, supply-fan position and heater defaults, all overridable. The model label shows under the unit name on the exchanger.
+- **Backends.** `backend: auto | vallox2mqtt | vallox | device | manual`. Kotope valloxesp 2.0.0 number entities (bypass setpoint, supply/extract fan balance) are mapped. On the core Vallox integration the cell state drives the Defrost LED and the open bypass. Other integrations can be used by picking their device (best-effort names, manual override).
+- A controller without boost, heating or shower buttons no longer reserves an empty strip below the display.
+
 - Show heat-exchanger defrost as a **Defrost** / **Abtauung** status LED right after Pre-heating on the controller, in the same LED style, light blue when on and never red. The "Defrost protection" text under the exchanger drawing is gone. The controller grows by one LED row (34 px) when the unit has a defrost sensor.
 
 ## 1.2.11

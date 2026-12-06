@@ -19,7 +19,8 @@ Supported integrations (auto-discovered):
 | Integration | Units | Notes |
 |---|---|---|
 | [vallox2mqtt](https://github.com/kotope/valloxesp) (ESP8266/ESP32 over RS485) | Vallox Digit SE, ValloPlus SE, and other RS485 models | climate fan modes 1–8, boost/fireplace switch, heating/motor status, service counter |
-| [Vallox](https://www.home-assistant.io/integrations/vallox/) (Home Assistant core) | Vallox MV series (network) | fan with profiles, efficiency, fan RPMs, filter date, supply-air targets, bypass lock |
+| [Vallox](https://www.home-assistant.io/integrations/vallox/) (Home Assistant core) | Vallox MV series (network) | fan with profiles, efficiency, fan RPMs, filter date, supply-air targets, bypass lock; the cell state drives the Defrost LED and the bypass |
+| Other (ESPHome, MQTT discovery, Modbus, ...) | any unit whose device you pick | best-effort name matching for the main temperatures, fan and efficiency; map the rest with `entities`. See [Setup wizard](#setup-wizard-and-model-presets) |
 
 ## What you get
 
@@ -90,6 +91,77 @@ strategy:
   animation: auto    # auto | on | off
 ```
 
+### Setup wizard and model presets
+
+Tell the dashboard what you have installed and it adapts: the integration it reads, the unit's name and model, and which heaters exist. Everything is optional; a configuration without these keys behaves exactly as before.
+
+**Where the wizard is.** The wizard is the strategy's visual editor (Home Assistant 2026.5 and newer; sections 2026.11 and newer):
+
+- **New dashboard:** Settings → Dashboards → Add dashboard → **Community dashboards** → **Vallox ventilation**. The wizard opens before the dashboard is created.
+- **Section:** add a section, choose **Automatic section**, pick **Vallox ventilation**; the same wizard opens.
+- **Graphic card:** the card editor has a form for view, name, model, post-heater type and exchanger layout.
+- **YAML users** set the same keys by hand (below). The wizard shows the resulting YAML in its last step.
+
+The wizard has five steps:
+
+| Step | What you set | Notes |
+|---|---|---|
+| 1. Integration | `backend` | Lists what was detected (integration, mapped values, valloxesp 1.x/fork or 2.x). |
+| 2. Unit | `name`, `model`, `model_name` | The model preset sets defaults for the next steps. |
+| 3. Heaters | `heaters.pre`, `heaters.post` | Pre-heater fitted or not; post-heater none, electric or water. |
+| 4. Entities | `entities` | Detected entities are pre-filled; change one to override it, clear it to hide it. |
+| 5. Review | `exchanger.layout`, `exchanger.supply_fan`, `style`, `animation` | Shows each resolved value and whether it comes from the model or from you, plus the YAML. |
+
+Only values that differ from the model preset are written to the configuration.
+
+```yaml
+strategy:
+  type: custom:vallox-ventilation
+  style: graphic
+  backend: vallox2mqtt        # auto | vallox2mqtt | vallox | device | manual
+  model: valloplus_500_se_r   # see presets below
+  name: Ventilation
+  heaters:
+    pre: true                 # true | false | auto: electric pre-heater (frost protection before the exchanger)
+    post: none                # none | electric | water | auto
+```
+
+**Integration (`backend`)**
+
+| Value | Reads | Entity mapping |
+|---|---|---|
+| `auto` (default) | every supported integration found | as before |
+| `vallox2mqtt` | the [valloxesp](https://github.com/kotope/valloxesp) component, your fork or kotope 2.x | by entity id / name. Kotope 2.0.0 additionally exposes `number.*_bypass_setpoint`, `number.*_motor_in_percent`, `number.*_motor_out_percent`; these are mapped too. Its extras (cell freeze alarm, filter warning, error relay, fault code, setpoints) are disabled by default: enable them to get the Defrost LED and alarms. |
+| `vallox` | the Home Assistant core Vallox integration | by translation key. No defrost or bypass flag exists, so the cell state sensor (`defrosting`, `bypass`) drives the Defrost LED and the open bypass. |
+| `device` | any integration, one device (`device_id`) | best-effort names (`outdoor`/`outside`, `supply`/`incoming`, `extract`/`inside`, `exhaust`, `efficiency`, fan) after the vallox2mqtt patterns. Override anything with `entities`. |
+| `manual` | nothing is discovered | only what `entities` maps. |
+
+With two integrations installed, a named `backend` decides which unit is drawn. Other integrations are listed in the wizard only when the device manufacturer, model or name contains "Vallox" or "Helios".
+
+**Model presets (`model`)**
+
+| `model` | Layout | Pre-heater | Post-heater | Notes |
+|---|---|---|---|---|
+| `generic` (default) | `standard` | unknown | unknown | The legacy behaviour. `model_name` adds a label. |
+| `valloplus_500_se_r` | `outdoor_right`, supply fan before the cell | fitted | none | Outdoor air intake on the right. |
+| `valloplus_500_se_l` | `standard`, supply fan after the cell | fitted | none | Outdoor air intake on the left; the manual describes it as the mirror image of R. |
+| `vallox_se` | `standard` | unknown | unknown | Other RS485 SE units (096, 110, 121, 150, 270 SE, Digit SE, ValloPlus 350 SE). |
+| `vallox_mv` | `standard` | unknown | unknown | Network MV units on the core integration. |
+
+The 500 SE manual lists a post-heater as optional equipment, so those presets start with none; choose electric or water if you have one. Precedence for the drawing: explicit `exchanger:` keys, then `heaters`, then the model preset, then the defaults. The model label appears under the unit name on the exchanger drawing.
+
+**What adapts**
+
+| Setting | Effect |
+|---|---|
+| `heaters.post: none` | No post-heating zigzag, LED, status tile, history line or target tile. The Heating button becomes the Shower 30 min shortcut (see `exchanger.post_heater_slot`). |
+| `heaters.post: water` | A water drop on the coil symbol, and water-heater frost wording: the Alarm LED tooltip and the error relay tile mention that a water coil's frost protection is reported on the error relay (manual §2.13 and §2.17). Electric and unknown types never show it. |
+| `heaters.post: electric` or `auto` | The Heating button and LED stay. |
+| `heaters.pre: false` | No Pre-heating LED, heater symbol, status tile or preheat setpoint. |
+| `heaters.pre: auto` (default) | Shown when the integration reports it. |
+
+An explicit `exchanger.post_heater: false/true` (the 1.2.9 option) still wins over `heaters.post`, so existing configurations keep working unchanged.
+
 ### Options
 
 All options are optional and work for every strategy type.
@@ -100,7 +172,11 @@ All options are optional and work for every strategy type.
 | `section` | `all` | Section strategy only: `all` (overview and history in one section), `overview` or `history`. |
 | `sections` | `[overview, history]` | View and dashboard only: which sections to show, in that order. |
 | `max_columns` | `3` | View and dashboard only: maximum number of section columns. |
-| `device_id` | first unit found | Pick a specific unit when you have more than one. |
+| `device_id` | first unit found | Pick a specific unit when you have more than one. Required for `backend: device`. |
+| `backend` | `auto` | Which integration to read: `auto`, `vallox2mqtt`, `vallox`, `device`, `manual`. See [Setup wizard](#setup-wizard-and-model-presets). |
+| `model` | none | Model preset: `generic`, `valloplus_500_se_r`, `valloplus_500_se_l`, `vallox_se`, `vallox_mv`. Sets defaults for layout and heaters. |
+| `model_name` | preset name | Free-text label shown next to the unit name on the exchanger drawing. |
+| `heaters` | from model | `{ pre: true\|false\|auto, post: none\|electric\|water\|auto }`. Hides what is not installed. |
 | `name` | device name | Title shown in the heading. |
 | `entities` | auto | Override or add entities by role, e.g. `outdoor: sensor.my_outdoor_temp`. Set a role to `null` to hide it. |
 | `show` | see below | Turn each group off independently. Existing groups are unaffected. |
@@ -121,7 +197,7 @@ New entity roles in 1.1.0:
 | Alarms | `filter_warning`, `error_relay`, `fault_code` |
 | Protection | `cell_freeze_alarm` (heat-exchanger defrost; protection mode, not an alarm) |
 | Built-in boost | `boost_remaining` |
-| Unit setpoints (sensor tiles only) | `bypass_setpoint`, `preheat_setpoint`, `defrost_setpoint`, `defrost_hysteresis`, `post_heating_target`, `maximum_fan_speed` |
+| Unit setpoints (sensor tiles only) | `bypass_setpoint`, `preheat_setpoint`, `defrost_setpoint`, `defrost_hysteresis`, `post_heating_target`, `maximum_fan_speed`, and for valloxesp 2.x `motor_in_percent`, `motor_out_percent` |
 | Shower package | `shower_boost`, `shower_timer`, `shower_active`, `shower_cancel` |
 | Humidity package | `auto_humidity_enabled`, `auto_humidity_threshold`, `auto_humidity_rise`, `auto_humidity_level`, `auto_humidity_minutes`, `auto_humidity_cooldown` |
 

@@ -6,6 +6,9 @@ Query options: `?theme=dark`, `?lang=de`, `?variant=bypass`, `?variant=stopped`,
 `?view=controller` / `?view=exchanger`, `?sample=500se` (a real ValloPlus 500 SE's temperatures),
 `?exchanger=outdoor_right` (the 500 SE exchanger preset) and the single options `?exchanger_layout=`,
 `?supply_fan=` and `?post_heater=false`; `?fault=0` or `?fault=5` (sets the fault code, shows the Protection and Alarms tiles and the controller fault readout), `?defrost=on` (heat-exchanger defrost protection active). Combine with `&`.
+`?hass=core` uses the core Vallox sample, `?cellstate=defrosting|bypass|heat_recovery` sets its cell state, and `?config={...}` adds setup keys as JSON, e.g. `?config={"model":"valloplus_500_se_l","heaters":{"post":"water"}}`.
+`wizard.html` renders the setup wizard with a stand-in for Home Assistant's `ha-form` (`?step=0..4&config={...}&lang=de&theme=dark&layout=phone`).
+`node tools/render/capture-setup.mjs <out> name=wizard:step=2 name=index:hass=core` writes light and mobile-dark PNGs.
 Regenerate sanitized sample data with `node tools/render/generate.mjs`.
 
 The phone preview uses a 12-column sections grid and the strategy's own
