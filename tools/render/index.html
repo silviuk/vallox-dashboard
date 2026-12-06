@@ -36,6 +36,7 @@
   // Deliberately local: taps only record payloads; this harness has no HA connection.
   hass.callService = async (...args) => { document.querySelector("#actions").textContent = JSON.stringify(args); };
   if (params.get("variant") === "bypass") hass.states["binary_sensor.ventilation_summer_mode"].state = "on";
+  if (params.get("variant") === "preheat") hass.states["binary_sensor.ventilation_front_heating"].state = "on";
   if (params.get("variant") === "stopped") hass.states["binary_sensor.ventilation"].state = "off";
   if (params.get("variant") === "active") {
     hass.states["switch.ventilation_switch"].state = "on";
@@ -44,11 +45,27 @@
     hass.states["input_boolean.vallox_shower_boost_active"].state = "on";
     hass.states["timer.vallox_shower_boost"].state = "active";
   }
+  // ?sample=500se: one user's real ValloPlus 500 SE readings (exhaust 15, outdoor 0, extract 17, supply 9 C).
+  if (params.get("sample") === "500se") {
+    const set = (id, state) => { hass.states[id].state = state; };
+    set("sensor.ventilation_exhaust_temperature", "15");
+    set("sensor.ventilation_outside_temperature", "0");
+    set("sensor.ventilation_inside_temperature", "17");
+    set("sensor.ventilation_incoming_temperature", "9");
+  }
+  // Exchanger options: ?exchanger=outdoor_right is the 500 SE preset; ?layout=, ?supply_fan= and ?post_heater=false
+  // set them individually. Without any of these the default drawing is rendered.
+  const exchanger = {};
+  if (params.get("exchanger") === "outdoor_right") Object.assign(exchanger, { layout: "outdoor_right", supply_fan: "before_cell", post_heater: false });
+  if (params.has("exchanger_layout")) exchanger.layout = params.get("exchanger_layout");
+  if (params.has("supply_fan")) exchanger.supply_fan = params.get("supply_fan");
+  if (params.has("post_heater")) exchanger.post_heater = params.get("post_heater") !== "false";
+  const exchangerOptions = Object.keys(exchanger).length ? { exchanger } : {};
   const animation = ["on", "off"].includes(params.get("animation")) ? params.get("animation") : undefined;
   // Render the strategy's own leading cards, through the next group heading.
   const configs = params.has("view")
-    ? [{type:"custom:vallox-graphic-card",view:params.get("view"),grid_options:{columns:12,rows:"auto"},...(animation?{animation}:{})}]
-    : window.valloxDashboard.buildSection(hass, {style:"graphic",section:"overview",...(animation?{animation}:{})}).cards;
+    ? [{type:"custom:vallox-graphic-card",view:params.get("view"),grid_options:{columns:12,rows:"auto"},...(animation?{animation}:{}),...exchangerOptions}]
+    : window.valloxDashboard.buildSection(hass, {style:"graphic",section:"overview",...(animation?{animation}:{}),...exchangerOptions}).cards;
   let graphics = 0;
   for (const config of configs) {
     const graphic = config.type === "custom:vallox-graphic-card";

@@ -3,7 +3,9 @@ fonts, remote images, or Home Assistant connection are used. Buttons only log mo
 
 Query options: `?theme=dark`, `?lang=de`, `?variant=bypass`, `?variant=stopped`, `?variant=active`
 (all three action buttons on), `?animation=on|off`, `?layout=phone` (390 px), `?layout=wide` (1280 px),
-and `?view=controller` / `?view=exchanger`; combine with `&`.
+`?view=controller` / `?view=exchanger`, `?sample=500se` (a real ValloPlus 500 SE's temperatures),
+`?exchanger=outdoor_right` (the 500 SE exchanger preset) and the single options `?exchanger_layout=`,
+`?supply_fan=` and `?post_heater=false`; combine with `&`.
 Regenerate sanitized sample data with `node tools/render/generate.mjs`.
 
 The phone preview uses a 12-column sections grid and the strategy's own
@@ -73,3 +75,12 @@ stepped through one `--speed` cycle (fan level 3: 0.933 s) so the loop has no ju
 Default is 16 frames, about 17 fps, looping forever. The script checks that Boost is lit,
 that the animation is present, and that frames actually differ. GitHub's README renderer
 plays the GIFs; the WebP files are smaller optional alternatives.
+
+## Exchanger layout previews
+
+`node tools/render/capture-layout.mjs <out-dir>` renders the default exchanger layout and the
+`outdoor_right` layout (preset: `layout: outdoor_right`, `supply_fan: before_cell`, `post_heater: false`)
+with the same sample temperatures (`?sample=500se`), as light desktop and dark phone PNGs cropped to
+the content. Pass `name=query` pairs to render other variants, e.g.
+`"bypass=sample=500se&exchanger=outdoor_right&variant=bypass"`. Write the output outside `images/`
+unless you are refreshing official screenshots.

@@ -541,7 +541,7 @@ function renderControllerSvg(m) {
   const { e, t, g } = m;
   const leds = [
     [m.power !== null || e.status || e.climate || e.fan, g.power, m.power],
-    [e.post_heating, t.post_heating, m.flag("post_heating")],
+    [e.post_heating && graphicExchangerOptions(m.config.exchanger).post_heater, t.post_heating, m.flag("post_heating")],
     [e.front_heating, t.front_heating, m.flag("front_heating")],
     [e.summer_mode, t.summer_mode, m.flag("summer_mode")],
     [e.service_needed || e.filter_warning, g.filter, m.anyFlag(["service_needed", "filter_warning"])],
@@ -583,13 +583,40 @@ function renderControllerSvg(m) {
   return graphicSvg(g.controller, content, m.duration, height);
 }
 
+const EXCHANGER_LAYOUTS = ["standard", "outdoor_right"];
+const EXCHANGER_SUPPLY_FANS = ["after_cell", "before_cell"];
+// Normalise the optional `exchanger:` block. Strict mode (the card) throws on a
+// bad value; the strategy keeps only valid values so a typo cannot break a dashboard.
+function graphicExchangerOptions(raw, strict = false) {
+  const out = { layout: "standard", supply_fan: "after_cell", post_heater: true };
+  if (raw === undefined || raw === null) return out;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    if (strict) throw new Error("exchanger: expected an object with layout, supply_fan and post_heater");
+    return out;
+  }
+  if (raw.layout !== undefined) {
+    if (EXCHANGER_LAYOUTS.includes(raw.layout)) out.layout = raw.layout;
+    else if (strict) throw new Error("exchanger.layout: " + EXCHANGER_LAYOUTS.join(" | "));
+  }
+  if (raw.supply_fan !== undefined) {
+    if (EXCHANGER_SUPPLY_FANS.includes(raw.supply_fan)) out.supply_fan = raw.supply_fan;
+    else if (strict) throw new Error("exchanger.supply_fan: " + EXCHANGER_SUPPLY_FANS.join(" | "));
+  }
+  if (raw.post_heater !== undefined) {
+    if (typeof raw.post_heater === "boolean") out.post_heater = raw.post_heater;
+    else if (strict) throw new Error("exchanger.post_heater: true | false");
+  }
+  return out;
+}
 function renderExchangerSvg(m) {
   const { e, t, g } = m, bypass = m.on("summer_mode");
+  const opts = graphicExchangerOptions(m.config.exchanger), alt = opts.layout === "outdoor_right";
+  const fanBefore = alt && opts.supply_fan === "before_cell";
   const cell = "M300 288L400 372V456L300 540L200 456V372Z";
   let content = svgText(32, 38, g.exchanger, "title") + svgText(32, 66, m.unit.name, "muted")
     + '<rect class="body unit-casing" x="36" y="194" width="528" height="426" rx="24"/>'
-    + '<defs><linearGradient id="extract-gradient" gradientUnits="userSpaceOnUse" x1="350" y1="330" x2="250" y2="498"><stop stop-color="var(--warm)"/><stop offset="1" stop-color="var(--cold)"/></linearGradient>'
-    + '<linearGradient id="supply-gradient" gradientUnits="userSpaceOnUse" x1="250" y1="330" x2="350" y2="498"><stop stop-color="var(--cold)"/><stop offset="1" stop-color="var(--warm)"/></linearGradient>'
+    + '<defs><linearGradient id="extract-gradient" gradientUnits="userSpaceOnUse" x1="' + (alt ? 250 : 350) + '" y1="330" x2="' + (alt ? 350 : 250) + '" y2="498"><stop stop-color="var(--warm)"/><stop offset="1" stop-color="var(--cold)"/></linearGradient>'
+    + '<linearGradient id="supply-gradient" gradientUnits="userSpaceOnUse" x1="' + (alt ? 350 : 250) + '" y1="330" x2="' + (alt ? 250 : 350) + '" y2="498"><stop stop-color="var(--cold)"/><stop offset="1" stop-color="var(--warm)"/></linearGradient>'
     + (m.animate ? "" : '<marker id="flow-arrow-cold" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="var(--cold)"/></marker><marker id="flow-arrow-warm" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="var(--warm)"/></marker>')
     + '</defs>'
     + '<path data-component="cell" class="cell" d="' + cell + '"/>';
@@ -601,6 +628,17 @@ function renderExchangerSvg(m) {
       + ' class="flow ' + color + ' ' + (running ? (m.animate ? "" : "static-cue") : "stopped") + '"'
       + (cue ? ' marker-end="url(#flow-arrow-' + color + ')"' : "") + ' d="' + path + '"/></g>';
   };
+  if (alt) {
+    // Outdoor air enters on the right and the cell flows are mirrored, so no lanes cross
+    // except the open-bypass lane across the exhaust lane (one right-angle crossing).
+    content += stream("outdoor", bypass ? "M510 194V330H470" : "M510 194V330H350", "cold", "motor_in")
+      + stream("extract", "M370 194V270H250V330", "warm", "motor_out")
+      + stream("supply", bypass ? "M150 560V300H210V194" : "M250 498H150V300H210V194", bypass ? "cold" : "warm", "motor_in")
+      + stream("exhaust", "M350 498V584H80V194", "cold", "motor_out")
+      + stream("extract", "M250 330L350 498", "", "motor_out", true);
+    if (bypass) content += stream("supply", "M470 330V560H150", "cold", "motor_in", false, 'data-bypass-route="supply"');
+    else content += stream("supply", "M350 330L250 498", "", "motor_in", true);
+  } else {
   // Separate exterior lanes; every component is centred on its own continuous stream.
   content += stream("outdoor", bypass ? "M210 194V300H170" : "M210 194V300L250 330", "cold", "motor_in")
     + stream("extract", "M370 194V300L350 330", "warm", "motor_out")
@@ -611,7 +649,9 @@ function renderExchangerSvg(m) {
     // One right-angle crossing of the exhaust lane; keep parallel lanes well apart.
     content += stream("supply", "M170 300V574H480", "cold", "motor_in", false, 'data-bypass-route="supply"');
   } else content += stream("supply", "M250 330L350 498", "", "motor_in", true);
-  const ducts = [["exhaust",4,80,false],["outdoor",1,210,true],["extract",2,370,true],["supply",3,510,false]];
+  }
+  const ducts = alt ? [["exhaust",4,80,false],["supply",3,210,false],["extract",2,370,true],["outdoor",1,510,true]]
+    : [["exhaust",4,80,false],["outdoor",1,210,true],["extract",2,370,true],["supply",3,510,false]];
   for (const [role, number, x, incoming] of ducts) {
     content += '<g data-duct="' + role + '" data-port="' + number + '"><path class="duct" d="M' + (x-22) + ' 174v26a22 8 0 0 0 44 0v-26"/>'
       + '<ellipse class="duct" cx="' + x + '" cy="174" rx="22" ry="8"/>' + svgText(x,199,number,"component","middle") + '</g>';
@@ -619,23 +659,32 @@ function renderExchangerSvg(m) {
       + svgText(x,104,t[role],"muted","middle") + svgText(x,135,m.formatted(role," °C"),"value","middle")
       + '<path class="direction" aria-label="' + (incoming ? '↓' : '↑') + '" d="M' + x + (incoming ? ' 143v17m-5 -5l5 5 5 -5' : ' 160v-17m-5 5l5 -5 5 5') + '"/></g>';
   }
-  const filter = (name, x, y, streamName) => {
+  const filter = (name, x, y, streamName, labelLeft = false) => {
     let f = '<g data-filter="' + name + '" data-on-stream="' + streamName + '"><rect class="body" x="' + (x-30) + '" y="' + (y-16) + '" width="60" height="32" rx="3"/>';
     for (let i=-22;i<28;i+=10) f += '<path class="fin" d="M' + (x+i) + ' ' + (y-13) + 'l-5 13 5 13"/>';
-    return f + svgText(x+40,y+6,name,"component") + '</g>';
+    return f + (labelLeft ? svgText(x-40,y+6,name,"component","end") : svgText(x+40,y+6,name,"component")) + '</g>';
   };
-  if (e.outdoor) content += filter("F7",210,240,"supply");
-  if (e.extract) content += filter("G3",370,240,"extract");
+  if (e.outdoor) content += alt ? filter("F7",510,236,"supply",true) : filter("F7",210,240,"supply");
+  if (e.extract) content += filter("G3",370,alt ? 236 : 240,"extract");
   const fan = (role, x, y, streamName) => !e[role] ? "" : '<g data-fan="' + role + '" data-on-stream="' + streamName + '" transform="translate(' + x + ' ' + y + ')"><circle class="body" r="32" fill="var(--surface)"/>'
     + '<g data-motor="' + role + '" class="' + (m.running(role) ? (m.animate ? "spin" : "") : "stopped") + '"><path fill="var(--muted)" d="M0 0C-24-28 22-30 4-4C40-9 24 30 2 5C-10 40-38 6-5 0Z"/></g><circle r="4" fill="var(--surface)"/></g>';
-  content += fan("motor_in",480,390,"supply") + fan("motor_out",110,498,"extract")
+  content += (alt ? fan("motor_in",...(fanBefore ? [510,298] : [150,420]),"supply") + fan("motor_out",80,500,"extract")
+    : fan("motor_in",480,390,"supply") + fan("motor_out",110,498,"extract"))
     + '<path class="cell-outline" d="' + cell + '"/>';
   const heater = (role, x, y) => !e[role] ? "" : '<g data-on-stream="supply"><title>' + escapeGraphic(t[role]) + '</title><path data-heater="' + role + '" class="heater ' + (m.on(role) ? 'hot' : '') + '" d="M' + (x-24) + ' ' + y + 'l8 -12 8 24 8 -24 8 24 8 -24 8 12"/></g>';
-  content += heater("front_heating",210,284) + heater("post_heating",480,280);
-  if (!bypass && (e.efficiency || [e.outdoor,e.extract,e.exhaust].every(Boolean))) content += '<g aria-label="' + escapeGraphic(t.efficiency) + '"><rect class="cell" x="244" y="552" width="112" height="54" rx="10"/>'
-    + g.recovery_label.map((label,i) => svgText(234,572+i*22,label,"recovery-label","end")).join("")
-    + svgText(300,587,m.efficiency === null ? "—" : Math.round(m.efficiency)+" %","value","middle") + '</g>';
-  if (e.summer_mode) content += '<g data-bypass="' + (bypass ? 'open' : 'closed') + '"><circle class="led" cx="410" cy="574" r="5"/><path class="heater ' + (bypass ? 'hot' : '') + '" d="' + (bypass ? 'M410 574l22 -20' : 'M410 574h28') + '"/></g>'
+  const heaterV = (role, x, y) => !e[role] ? "" : '<g data-on-stream="supply"><title>' + escapeGraphic(t[role]) + '</title><path data-heater="' + role + '" class="heater ' + (m.on(role) ? 'hot' : '') + '" d="M' + x + ' ' + (y-21) + 'l-10 7 20 7 -20 7 20 7 -20 7 10 7"/></g>';
+  const postHeater = (x, y) => opts.post_heater ? heater("post_heating", x, y) : "";
+  content += alt ? heaterV("front_heating",420,330) + postHeater(150,360)
+    : heater("front_heating",210,284) + postHeater(480,280);
+  if (!bypass && (e.efficiency || [e.outdoor,e.extract,e.exhaust].every(Boolean))) content += (alt
+      ? '<g aria-label="' + escapeGraphic(t.efficiency) + '"><rect class="cell" x="412" y="486" width="112" height="54" rx="10"/>'
+        + g.recovery_label.map((label,i) => svgText(468,450+i*22,label,"recovery-label","middle")).join("")
+        + svgText(468,521,m.efficiency === null ? "—" : Math.round(m.efficiency)+" %","value","middle")
+      : '<g aria-label="' + escapeGraphic(t.efficiency) + '"><rect class="cell" x="244" y="552" width="112" height="54" rx="10"/>'
+        + g.recovery_label.map((label,i) => svgText(234,572+i*22,label,"recovery-label","end")).join("")
+        + svgText(300,587,m.efficiency === null ? "—" : Math.round(m.efficiency)+" %","value","middle")) + '</g>';
+  const flapX = alt ? 420 : 410, flapY = alt ? 560 : 574;
+  if (e.summer_mode) content += '<g data-bypass="' + (bypass ? 'open' : 'closed') + '"><circle class="led" cx="' + flapX + '" cy="' + flapY + '" r="5"/><path class="heater ' + (bypass ? 'hot' : '') + '" d="' + (bypass ? 'M' + flapX + ' ' + flapY + 'l22 -20' : 'M' + flapX + ' ' + flapY + 'h28') + '"/></g>'
     + svgText(bypass ? 300 : 456,608,m.value("summer_mode") === null ? g.bypass + " —" : bypass ? g.bypass_open : g.bypass_closed,"muted","middle");
   if (m.config.show_status !== false) {
     if (e.climate || e.fan_speed || e.fan) content += '<g aria-label="' + escapeGraphic(t.fan_speed) + '">' + svgText(32,655,(e.climate ? (m.level ?? "—")+" / "+m.max : m.fanPercentage ?? m.formatted("fan_speed"," %")),"muted") + '</g>';
@@ -650,6 +699,7 @@ class ValloxGraphicCard extends HTMLElement {
   static getStubConfig() { return { view: "controller" }; }
   setConfig(config) {
     if (!config || (config.view && !["controller", "exchanger"].includes(config.view))) throw new Error("view: controller | exchanger");
+    if (config.exchanger !== undefined) graphicExchangerOptions(config.exchanger, true);
     this._config = { ...config, view: config.view || "controller" };
     this._readout = 0;
     this._signature = null;
@@ -766,6 +816,8 @@ function graphicOverview(hass, u, t, config) {
     entities: { ...Object.fromEntries(Object.keys(PACKAGE_ENTITIES).map((r) => [r, null])), ...u.e }, show: { ...show },
     ...(config.shower_boost_presets ? { shower_boost_presets: config.shower_boost_presets } : {}),
     ...(config.animation === "on" || config.animation === "off" ? { animation: config.animation } : {}),
+    ...(config.exchanger && typeof config.exchanger === "object"
+      ? { exchanger: graphicExchangerOptions(config.exchanger) } : {}),
   }));
   // Pair consecutive half-width entity tiles within each row group. Other cards
   // end the group and must never acquire tile grid options (especially headings).
@@ -984,4 +1036,4 @@ if (!window.customCards.some((c) => c.type === "vallox-graphic-card")) window.cu
   preview: true,
 });
 window.valloxDashboard = { version: VALLOX_DASHBOARD_VERSION, buildSection, buildView, findUnits, SECTIONS,
-  graphicModel, renderControllerSvg, renderExchangerSvg };
+  graphicModel, renderControllerSvg, renderExchangerSvg, graphicExchangerOptions };

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Add an optional `exchanger:` block, on the strategy and on `custom:vallox-graphic-card`, so the heat-exchanger graphic can match units that are not laid out like the default drawing. All three keys are optional, and without them the drawing is byte-identical to 1.2.8.
+  - `exchanger.layout`: `standard` (default) or `outdoor_right`. `outdoor_right` orders the ducts exhaust, supply, extract, outdoor from left to right, so outdoor air enters on the right, and mirrors the cell flow so no lanes cross (the open bypass still crosses the exhaust lane once, at a right angle). The heat-recovery badge and the bypass flap move to the right-hand side.
+  - `exchanger.supply_fan`: `after_cell` (default) or `before_cell`. Only used with `layout: outdoor_right`, where `before_cell` puts the supply fan on the outdoor lane ahead of the pre-heater and the cell, and `after_cell` puts it on the supply lane.
+  - `exchanger.post_heater`: `true` (default) or `false`. `false` hides the post-heater zigzag in the exchanger and the Post-heating LED in the controller, for units with only a pre-heater, even when the `post_heating` entity exists.
+- The card rejects invalid `exchanger` values; the strategy ignores them.
+- Offline preview: `?exchanger=outdoor_right`, `?exchanger_layout=`, `?supply_fan=`, `?post_heater=false`, `?sample=500se` and `?variant=preheat`, plus `tools/render/capture-layout.mjs` for before/after PNGs.
+
 ## 1.2.8
 
 - Remove the overview heading badge for the unit status sensor. vallox2mqtt sets its icon to `mdi:air-conditioner`, and Home Assistant rendered that badge as "A/C" at the top right of the graphic dashboard. This is a ventilation unit, not an air conditioner. The outdoor temperature and service-needed badges are unchanged. The classic tiles heading is unchanged.
