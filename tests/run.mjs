@@ -199,5 +199,6 @@ const empty = api.buildSection({ entities: {}, states: {}, devices: {}, locale: 
 check(/Kein Vallox/.test(JSON.stringify(empty)), "no unit -> localized warning");
 check(defined["ll-strategy-section-vallox-ventilation"] && defined["ll-strategy-dashboard-vallox-ventilation"], "elements registered");
 await import('./graphic.mjs').then((m) => m.testGraphic({api, defined, hass, roles, check, context, vm}));
+await import('./setup.mjs').then((m) => m.testSetup({api, defined, check, window}));
 console.log(`${passed} passed; ${failed} failed`);
 process.exit(failed ? 1 : 0);

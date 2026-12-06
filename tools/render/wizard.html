@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vallox setup wizard · offline preview</title>
+<!-- Development tooling only. The real <ha-form> comes from Home Assistant; this file stands in for it
+     (select / text / entity / device selectors) so the wizard can be rendered without a Home Assistant connection. -->
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; width:560px; max-width:100%; padding:20px; background:#fafafa; color:#212121; font-family:Roboto,Arial,sans-serif; color-scheme:light;
+    --primary-text-color:#212121; --secondary-text-color:#727272; --divider-color:#e0e0e0; --primary-color:#03a9f4; --text-primary-color:#fff;
+    --card-background-color:#fff; --secondary-background-color:#f1f1f1; --state-active-color:#d39222; --error-color:#db625a; }
+  body.dark { background:#111; color:#e1e1e1; color-scheme:dark; --primary-text-color:#e1e1e1; --secondary-text-color:#9b9b9b; --divider-color:#3a3a3a;
+    --card-background-color:#1c1c1c; --secondary-background-color:#282828; }
+  body.narrow { width:390px; padding:12px; }
+  .dialog { background:var(--card-background-color); border-radius:20px; padding:20px; border:1px solid var(--divider-color); }
+</style>
+<div class="dialog" id="host"></div>
+<script src="sample-data.js"></script>
+<script src="sample-core.js"></script>
+<script>
+  // Minimal stand-in for Home Assistant's <ha-form>.
+  class MockHaForm extends HTMLElement {
+    constructor() { super(); this.attachShadow({ mode: "open" }); }
+    set schema(v) { this._schema = v; this._queue(); }
+    set data(v) { this._data = v; this._queue(); }
+    set hass(v) { this._hass = v; this._queue(); }
+    _queue() { if (!this._q) this._q = Promise.resolve().then(() => { this._q = null; this._draw(); }); }
+    _draw() {
+      if (!this._schema || !this._data) return;
+      const root = this.shadowRoot; root.replaceChildren();
+      const style = document.createElement("style");
+      style.textContent = `:host{display:grid;gap:16px;color:var(--primary-text-color)}
+  .field { display:grid; gap:4px; }
+  .field > span { font-size:12px; color:var(--secondary-text-color); }
+  .field > small { font-size:12px; color:var(--secondary-text-color); }
+  .field select, .field input[type=text] { font:inherit; color:inherit; background:var(--secondary-background-color); border:0; border-bottom:1px solid var(--secondary-text-color);
+    border-radius:4px 4px 0 0; padding:14px 12px; min-height:52px; width:100%; }
+  .radios { display:grid; gap:2px; }
+  .radios label { display:flex; gap:12px; align-items:center; padding:8px 4px; font-size:14px; }
+  .radios input { accent-color:var(--primary-color); width:18px; height:18px; }
+`;
+      root.append(style);
+      for (const s of this._schema) {
+        const label = this.computeLabel ? this.computeLabel(s) : s.name;
+        const helper = this.computeHelper ? this.computeHelper(s) : undefined;
+        const value = this._data[s.name];
+        const sel = s.selector || {};
+        const box = document.createElement("div"); box.className = "field";
+        const fire = (v) => this.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...this._data, [s.name]: v } }, bubbles: true, composed: true }));
+        if (sel.select && sel.select.mode === "list") {
+          const cap = document.createElement("span"); cap.textContent = label; box.append(cap);
+          const list = document.createElement("div"); list.className = "radios";
+          for (const o of sel.select.options) {
+            const l = document.createElement("label"), r = document.createElement("input");
+            r.type = "radio"; r.name = s.name; r.checked = o.value === value; r.addEventListener("change", () => fire(o.value));
+            l.append(r, document.createTextNode(o.label)); list.append(l);
+          }
+          box.append(list);
+        } else {
+          const cap = document.createElement("span"); cap.textContent = label; box.append(cap);
+          let el;
+          if (sel.text) { el = document.createElement("input"); el.type = "text"; el.value = value || ""; el.addEventListener("input", () => fire(el.value)); }
+          else {
+            el = document.createElement("select");
+            let options = [];
+            if (sel.select) options = sel.select.options;
+            else if (sel.entity) { const doms = [].concat(sel.entity.domain || []); options = [{ value: "", label: "" }, ...Object.keys(this._hass.states).filter((id) => !doms.length || doms.includes(id.split(".")[0])).map((id) => ({ value: id, label: id }))]; }
+            else if (sel.device) options = [{ value: "", label: "" }, ...Object.entries(this._hass.devices || {}).map(([id, d]) => ({ value: id, label: d.name }))];
+            for (const o of options) { const op = document.createElement("option"); op.value = o.value; op.textContent = o.label; op.selected = o.value === (value ?? ""); el.append(op); }
+            el.addEventListener("change", () => fire(el.value));
+          }
+          box.append(el);
+        }
+        if (helper) { const h = document.createElement("small"); h.textContent = helper; box.append(h); }
+        root.append(box);
+      }
+    }
+  }
+  customElements.define("ha-form", MockHaForm);
+</script>
+<script src="../../dist/vallox-dashboard.js"></script>
+<script>
+  const params = new URLSearchParams(location.search);
+  document.body.classList.toggle("dark", params.get("theme") === "dark");
+  document.body.classList.toggle("narrow", params.get("layout") === "phone");
+  const hass = params.get("hass") === "core" ? window.valloxCoreSample : window.valloxGraphicSample;
+  hass.locale = { language: params.get("lang") || "en" };
+  const editor = document.createElement("vallox-dashboard-editor");
+  editor.kind = "dashboard";
+  editor._step = Math.max(0, Math.min(4, Number(params.get("step") || 0)));
+  editor.setConfig({ type: "custom:vallox-ventilation", ...JSON.parse(params.get("config") || "{}") });
+  editor.hass = hass;
+  editor.addEventListener("config-changed", (e) => { document.body.dataset.lastConfig = JSON.stringify(e.detail.config); });
+  document.querySelector("#host").append(editor);
+  document.body.dataset.ready = "1";
+</script>
+</html>

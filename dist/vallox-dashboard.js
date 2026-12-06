@@ -30,6 +30,8 @@ const TEXT = {
     temps_48h: "Air temperatures (48 h)", air_24h: "Indoor air (24 h)", activity_24h: "Activity (24 h)",
     history: "Ventilation history",
     alarms: "Alarms", filter_warning: "Filter warning", error_relay: "Error relay",
+    error_relay_water: "Error relay (incl. water heater frost protection)",
+    motor_in_percent: "Supply fan balance", motor_out_percent: "Extract fan balance",
     cell_freeze_alarm: "Heat exchanger defrost", fault_code: "Fault code", no_fault: "No fault",
     protection: "Protection",
     alarm_alert: "The unit reports an alarm. Check the alarm tiles below.",
@@ -64,6 +66,8 @@ const TEXT = {
     temps_48h: "Lufttemperaturen (48 h)", air_24h: "Raumluft (24 h)", activity_24h: "Aktivität (24 h)",
     history: "Lüftungsverlauf",
     alarms: "Alarme", filter_warning: "Filterwarnung", error_relay: "Störmelderelais",
+    error_relay_water: "Störmelderelais (inkl. Frostschutz Wasserregister)",
+    motor_in_percent: "Zuluft-Abgleich", motor_out_percent: "Abluft-Abgleich",
     cell_freeze_alarm: "Wärmetauscher-Abtauung", fault_code: "Fehlercode", no_fault: "Kein Fehler",
     protection: "Schutzfunktion",
     alarm_alert: "Das Gerät meldet einen Alarm. Bitte die Alarmkacheln unten prüfen.",
@@ -107,13 +111,25 @@ const MQTT_PATTERNS = [
   ["sensor", /fault_code$/, "fault_code"], ["sensor", /boost_remaining$/, "boost_remaining"],
   ["sensor", /bypass_setpoint$/, "bypass_setpoint"], ["sensor", /preheat_setpoint$/, "preheat_setpoint"],
   ["sensor", /defrost_setpoint$/, "defrost_setpoint"], ["sensor", /defrost_hysteresis$/, "defrost_hysteresis"],
-  ["sensor", /post_heating_target$/, "post_heating_target"], ["sensor", /maximum_fan_speed$/, "maximum_fan_speed"],
+  ["sensor", /post_heating_target$/, "post_heating_target"], ["sensor", /(maximum|max)_fan_speed$/, "maximum_fan_speed"],
+  // kotope valloxesp 2.0.0 turns the bypass setpoint into a writable number and adds the fan balance numbers.
+  ["number", /bypass_setpoint$/, "bypass_setpoint"], ["number", /motor_in_percent$/, "motor_in_percent"],
+  ["number", /motor_out_percent$/, "motor_out_percent"],
   ["binary_sensor", /filter_warning$/, "filter_warning"], ["binary_sensor", /error_relay$/, "error_relay"],
   ["binary_sensor", /cell_freeze_alarm$/, "cell_freeze_alarm"],
   ["binary_sensor", /service_needed/, "service_needed"], ["binary_sensor", /motor_in$/, "motor_in"],
   ["binary_sensor", /motor_out$/, "motor_out"], ["binary_sensor", /summer_mode/, "summer_mode"],
   ["binary_sensor", /front_heating/, "front_heating"], ["binary_sensor", /post_heating/, "post_heating"],
   ["binary_sensor", /.*/, "status"], ["climate", /.*/, "climate"], ["switch", /.*/, "boost_switch"],
+];
+
+// Best-effort names for the "device" backend (ESPHome, MQTT discovery, Modbus, ...): used only
+// for entities of the chosen device, after MQTT_PATTERNS. Anything else can be mapped by hand.
+const GENERIC_PATTERNS = [
+  ["sensor", /(outdoor|outside)(_air)?(_temp(erature)?)?$/, "outdoor"], ["sensor", /(supply|incoming)(_air)?(_temp(erature)?)?$/, "supply"],
+  ["sensor", /(extract|inside|return)(_air)?(_temp(erature)?)?$/, "extract"], ["sensor", /exhaust(_air)?(_temp(erature)?)?$/, "exhaust"],
+  ["sensor", /efficiency$/, "efficiency"], ["sensor", /(fan_speed|fan_level)$/, "fan_speed"],
+  ["sensor", /humidity$/, "humidity"], ["fan", /.*/, "fan"],
 ];
 
 // Package helpers are not integration entities. Resolve only these known defaults;
@@ -129,7 +145,8 @@ const PACKAGE_ENTITIES = {
   auto_humidity_cooldown: "timer.vallox_auto_humidity_cooldown",
 };
 const ALARM_ROLES = ["filter_warning", "error_relay", "fault_code"];
-const SETPOINT_ROLES = ["bypass_setpoint", "preheat_setpoint", "defrost_setpoint", "defrost_hysteresis", "post_heating_target", "maximum_fan_speed"];
+const SETPOINT_ROLES = ["bypass_setpoint", "preheat_setpoint", "defrost_setpoint", "defrost_hysteresis", "post_heating_target", "maximum_fan_speed",
+  "motor_in_percent", "motor_out_percent"];
 const SHOWER_PRESETS = [{ minutes: 15, level: 6 }, { minutes: 15, level: 7 }, { minutes: 30, level: 6 }, { minutes: 30, level: 7 }];
 
 function texts(hass) {
@@ -139,7 +156,7 @@ function texts(hass) {
 
 const slug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
-function roleOf(ent, st) {
+function roleOf(ent, st, generic = false) {
   const domain = ent.entity_id.split(".")[0];
   if (ent.platform === "vallox") {
     const role = CORE_KEYS[`${domain}.${ent.translation_key}`];
@@ -155,14 +172,94 @@ function roleOf(ent, st) {
   for (const [d, re, role] of MQTT_PATTERNS) {
     if (d === domain && (re.test(object) || re.test(name))) return role;
   }
+  if (generic) for (const [d, re, role] of GENERIC_PATTERNS) {
+    if (d === domain && (re.test(object) || re.test(name))) return role;
+  }
   return null;
 }
 
-/** Find Vallox units: [{deviceId, platform, name, e: {role: entity_id}, all: []}]. */
-function findUnits(hass) {
+// ---- Setup: backend, model preset, heaters (installation wizard) ----
+//
+// New, optional strategy/card keys. A config without any of them behaves exactly as
+// before (legacy defaults): discovery over all supported integrations, post-heater
+// assumed present unless exchanger.post_heater is false.
+//   backend: auto | vallox2mqtt | vallox | device | manual
+//   device_id: <device> (required for backend: device, optional filter otherwise)
+//   model: generic | valloplus_500_se_r | valloplus_500_se_l | vallox_se | vallox_mv
+//   model_name: free text shown next to the unit name (optional)
+//   heaters: { pre: true | false | auto, post: none | electric | water | auto }
+// Precedence for the drawing: explicit `exchanger:` keys > `heaters` > model preset > defaults.
+const BACKENDS = ["auto", "vallox2mqtt", "vallox", "device", "manual"];
+const POST_HEATERS = ["auto", "none", "electric", "water"];
+const MODEL_PRESETS = {
+  generic: { label: "Generic Vallox", short: "", exchanger: {}, heaters: {} },
+  // ValloPlus SE 500: the manual lists R (outdoor air intake right) and L (left) variants, an
+  // electric pre-heater as standard and a post-heater (electric or hot-water coil) as an option.
+  valloplus_500_se_r: { label: "ValloPlus 500 SE R (outdoor air right)", short: "ValloPlus 500 SE R", name: "ValloPlus 500 SE",
+    backend: "vallox2mqtt", exchanger: { layout: "outdoor_right", supply_fan: "before_cell" }, heaters: { pre: true, post: "none" } },
+  valloplus_500_se_l: { label: "ValloPlus 500 SE L (outdoor air left)", short: "ValloPlus 500 SE L", name: "ValloPlus 500 SE",
+    backend: "vallox2mqtt", exchanger: { layout: "standard", supply_fan: "after_cell" }, heaters: { pre: true, post: "none" } },
+  vallox_se: { label: "Vallox SE series (RS485: 096/110/121/150/270 SE, Digit SE, ValloPlus 350 SE)", short: "Vallox SE",
+    name: "Vallox", backend: "vallox2mqtt", exchanger: {}, heaters: {} },
+  vallox_mv: { label: "Vallox MV series (network, official integration)", short: "Vallox MV",
+    name: "Vallox", backend: "vallox", exchanger: {}, heaters: {} },
+};
+const isPlainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+
+// Resolve every setup-dependent value in one place. Pure function of the config.
+function resolveSetup(config) {
+  config = config || {};
+  const preset = MODEL_PRESETS[config.model] || null;
+  const heat = isPlainObject(config.heaters) ? config.heaters : {};
+  const ex = isPlainObject(config.exchanger) ? config.exchanger : {};
+  const pickPost = (v) => POST_HEATERS.includes(v) ? (v === "auto" ? null : v) : undefined;
+  let post = pickPost(heat.post);
+  if (post === undefined) post = pickPost(preset?.heaters?.post) ?? null;
+  let pre = heat.pre === "auto" ? null : typeof heat.pre === "boolean" ? heat.pre : undefined;
+  if (pre === undefined) pre = typeof preset?.heaters?.pre === "boolean" ? preset.heaters.pre : null;
+  const raw = { ...(preset?.exchanger || {}), ...(post ? { post_heater: post !== "none" } : {}), ...ex };
+  const exchanger = graphicExchangerOptions(raw);
+  if (typeof ex.post_heater === "boolean") post = ex.post_heater ? (post === "none" ? null : post) : "none";
+  const modelLabel = typeof config.model_name === "string" && config.model_name.trim()
+    ? config.model_name.trim() : (preset?.short || "");
+  return {
+    model: preset ? config.model : null, preset, modelLabel, exchanger,
+    backend: BACKENDS.includes(config.backend) ? config.backend : "auto",
+    heaters: { pre, post },
+  };
+}
+const effectiveExchanger = (config) => resolveSetup(config).exchanger;
+
+// Strict validation for the card (the strategy ignores bad values instead).
+function validateSetup(config) {
+  if (config.model !== undefined && !MODEL_PRESETS[config.model]) throw new Error("model: " + Object.keys(MODEL_PRESETS).join(" | "));
+  if (config.backend !== undefined && !BACKENDS.includes(config.backend)) throw new Error("backend: " + BACKENDS.join(" | "));
+  if (config.heaters !== undefined) {
+    if (!isPlainObject(config.heaters)) throw new Error("heaters: expected { pre, post }");
+    const { pre, post } = config.heaters;
+    if (pre !== undefined && typeof pre !== "boolean" && pre !== "auto") throw new Error("heaters.pre: true | false | auto");
+    if (post !== undefined && !POST_HEATERS.includes(post)) throw new Error("heaters.post: " + POST_HEATERS.join(" | "));
+  }
+}
+
+// Hardware the unit does not have: drop the roles so no tile, LED, history line or heater shows.
+function pruneHardware(e, setup) {
+  const out = { ...e };
+  if (setup.heaters.post === "none") { delete out.post_heating; delete out.post_heating_target; }
+  if (setup.heaters.pre === false) { delete out.front_heating; delete out.preheat_setpoint; }
+  return out;
+}
+
+/** Find Vallox units: [{deviceId, platform, name, e: {role: entity_id}, all: []}].
+ *  `backend` limits discovery: auto (default) | vallox2mqtt | vallox | device (any integration,
+ *  needs `deviceId`) | manual (nothing is discovered). */
+function findUnits(hass, backend = "auto", deviceId = null) {
+  if (backend === "manual") return [];
+  const generic = backend === "device";
+  if (generic && !deviceId) return [];
   const units = new Map();
   for (const ent of Object.values(hass.entities || {})) {
-    if (!PLATFORMS.includes(ent.platform)) continue;
+    if (generic ? ent.device_id !== deviceId : !(backend === "auto" ? PLATFORMS : [backend]).includes(ent.platform)) continue;
     const st = hass.states[ent.entity_id];
     if (!st) continue; // disabled or not loaded
     const id = `${ent.platform}:${ent.device_id || "_none"}`;
@@ -175,7 +272,7 @@ function findUnits(hass) {
     }
     const unit = units.get(id);
     unit.all.push(ent.entity_id);
-    const role = roleOf(ent, st);
+    const role = roleOf(ent, st, generic);
     if (role && !unit.e[role]) unit.e[role] = ent.entity_id;
   }
   return [...units.values()].sort((a, b) =>
@@ -184,10 +281,11 @@ function findUnits(hass) {
 
 function pickUnits(hass, config) {
   config = config || {};
-  let units = findUnits(hass);
+  const setup = resolveSetup(config);
+  let units = findUnits(hass, setup.backend, config.device_id);
   if (config.device_id) units = units.filter((u) => u.deviceId === config.device_id);
   units = units.map((u, i) => {
-    const e = { ...u.e };
+    const e = pruneHardware(u.e, setup);
     // The default package controls one unit: attach it only to the first selected unit.
     if (i === 0) for (const [role, id] of Object.entries(PACKAGE_ENTITIES)) if (exists(hass, id)) e[role] = id;
     return { ...u, e };
@@ -282,9 +380,11 @@ function alarmBanner(hass, e, t) {
   };
 }
 
-function alarmCards(hass, e, t) {
+function alarmCards(hass, e, t, setup) {
   return group(t.alarms, "mdi:alert", ALARM_ROLES.flatMap((r) => {
-    if (r !== "fault_code") return [tile(hass, e[r], t[r], { icon: "mdi:alert-circle-outline", color: "red" })];
+    // With a hot-water post-heater the unit also signals its frost protection on the error relay.
+    const name = r === "error_relay" && setup?.heaters.post === "water" ? t.error_relay_water : t[r];
+    if (r !== "fault_code") return [tile(hass, e[r], name, { icon: "mdi:alert-circle-outline", color: "red" })];
     if (!exists(hass, e[r])) return [];
     const id = e[r], icon = "mdi:alert-circle-outline";
     // Numeric sensors stay "active" at 0, so a fixed color: red would always look like a fault.
@@ -401,7 +501,8 @@ const GRAPHIC_TEXT = {
     action_error: "Action failed", core_fan: "Fan speed", defrost: "Defrost",
     boost: "Boost", heat_action: "Heating", shower_action: "Shower", minutes: "min",
     recovery_label: ["Heat", "recovery"], bypass_open: "Bypass open", bypass_closed: "Bypass closed",
-    post_heater_missing: "No post-heater is fitted" },
+    post_heater_missing: "No post-heater is fitted", post_heating_water: "Post-heating (water)",
+    alarm_water: "Alarm (also water heater frost protection)" },
   de: { controller: "Digitalregler", exchanger: "Wärmetauscher", power: "Betrieb",
     heating: "Heizbetrieb", filter: "Wartung", alarm: "Alarm", previous: "Vorherige Anzeige",
     next: "Nächste Anzeige", increase: "Lüfterstufe erhöhen", decrease: "Lüfterstufe senken",
@@ -409,19 +510,25 @@ const GRAPHIC_TEXT = {
     action_error: "Aktion fehlgeschlagen", core_fan: "Lüfterleistung", defrost: "Abtauung",
     boost: "Boost", heat_action: "Heizen", shower_action: "Duschen", minutes: "Min",
     recovery_label: ["Wärmerück-", "gewinnung"], bypass_open: "Bypass offen", bypass_closed: "Bypass geschlossen",
-    post_heater_missing: "Kein Nachheizregister eingebaut" },
+    post_heater_missing: "Kein Nachheizregister eingebaut", post_heating_water: "Nachheizung (Wasser)",
+    alarm_water: "Alarm (auch Frostschutz Wasserregister)" },
 };
 const escapeGraphic = (value) => String(value).replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const graphicNumber = (value) => value !== null && value !== undefined && String(value).trim() !== ""
   && Number.isFinite(Number(value)) ? Number(value) : null;
+const CELL_STATE_ROLES = { cell_freeze_alarm: ["defrosting"], summer_mode: ["bypass"] };
 const graphicAvailable = (state) => !!state && !["unknown", "unavailable"].includes(state.state);
 
 function graphicModel(hass, config = {}, readout = 0) {
   const unit = pickUnits(hass, config)[0] || { name: config.name || "Vallox", e: {} };
   const e = Object.fromEntries(Object.entries(unit.e).filter(([, id]) => exists(hass, id)));
+  // The core Vallox integration has no defrost/bypass flags, but its cell state reports both.
+  const derived = {};
+  for (const [role, states] of Object.entries(CELL_STATE_ROLES)) if (!e[role] && e.cell_state) { e[role] = e.cell_state; derived[role] = states; }
   const state = (r) => hass.states[e[r]];
-  const value = (r) => graphicAvailable(state(r)) ? state(r).state : null;
+  const value = (r) => !graphicAvailable(state(r)) ? null
+    : derived[r] ? (derived[r].includes(String(state(r).state).toLowerCase().replace(/[\s-]+/g, "_")) ? "on" : "off") : state(r).state;
   const number = (r) => graphicNumber(value(r));
   const on = (r) => value(r) === "on";
   const flag = (r) => value(r) === null ? null : on(r);
@@ -465,7 +572,8 @@ function graphicModel(hass, config = {}, readout = 0) {
   const animation = config.animation === "on" || config.animation === "off" ? config.animation : "auto";
   const reduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const heatingSlot = graphicHeatingSlot(config, e, hass);
-  return { unit, e, t, g, config, value, number, on, flag, anyFlag, formatted, max, modes, level, power, alarm, efficiency,
+  const setup = resolveSetup(config);
+  return { unit, e, t, g, config, setup, waterHeater: setup.heaters.post === "water" && setup.exchanger.post_heater, value, number, on, flag, anyFlag, formatted, max, modes, level, power, alarm, efficiency,
     readouts, selected, preset, heatingSlot, boost, hass, animation,
     animate: animation === "on" || (animation === "auto" && !reduceMotion),
     heating: value("climate") === "heat",
@@ -499,6 +607,7 @@ const GRAPHIC_CSS = `
   .control-symbol { stroke:currentColor; stroke-width:4; stroke-linecap:round; fill:none; pointer-events:none; }
   .direction { stroke:currentColor; stroke-width:2; fill:none; }
   .led { fill:var(--line); stroke:var(--muted); } .lit { fill:var(--active); stroke:var(--active); }
+  .drop { fill:var(--cold); stroke:none; }
   .led.lit.info { fill:var(--info-color,#2196f3); stroke:var(--info-color,#2196f3); }
   .warning { fill:var(--error-color,#db625a); } .button { cursor:pointer; }
   [role=button]:focus .button { stroke:var(--primary-color,#369ac7); stroke-width:3; }
@@ -575,39 +684,17 @@ function renderControllerSvg(m) {
   const { e, t, g } = m;
   const leds = [
     [m.power !== null || e.status || e.climate || e.fan, g.power, m.power],
-    [e.post_heating && graphicExchangerOptions(m.config.exchanger).post_heater, t.post_heating, m.flag("post_heating")],
+    [e.post_heating && effectiveExchanger(m.config).post_heater, t.post_heating, m.flag("post_heating"), "", m.waterHeater ? g.post_heating_water : undefined],
     [e.front_heating, t.front_heating, m.flag("front_heating")],
     // Heat-exchanger defrost is a protection mode: same LED style, neutral light-blue, never an alarm.
     [e.cell_freeze_alarm, g.defrost, m.flag("cell_freeze_alarm"), "info"],
     [e.summer_mode, t.summer_mode, m.flag("summer_mode")],
     [e.service_needed || e.filter_warning, g.filter, m.anyFlag(["service_needed", "filter_warning"])],
     [m.config.show?.alarms !== false && ALARM_ROLES.some((r) => e[r]), g.alarm,
-      m.alarm ? true : ALARM_ROLES.some((r) => e[r] && m.value(r) === null) ? null : false],
+      m.alarm ? true : ALARM_ROLES.some((r) => e[r] && m.value(r) === null) ? null : false, "", m.waterHeater ? g.alarm_water : undefined],
     [e.co2, t.co2, m.number("co2") !== null ? true : null],
     [e.humidity || e.humidity_2, t.humidity, m.number("humidity") !== null || m.number("humidity_2") !== null ? true : null],
   ].filter(([present]) => present);
-  const displayY = 106 + Math.ceil(leds.length / 3) * 34;
-  const actionsY = displayY + 180 + 16;
-  const height = actionsY + 82 + 48;
-  let content = `<rect class="body" x="24" y="24" width="552" height="${height - 48}" rx="24"/>
-    <path class="strip" d="M52 24H548Q576 24 576 52V88H24V52Q24 24 52 24Z"/>`
-    + svgText(48, 63, m.unit.name, "title");
-  content += leds.map(([, label, active, tone], i) => {
-    const x = 56 + (i % 3) * 168, y = 116 + Math.floor(i / 3) * 34;
-    return `<circle cx="${x}" cy="${y - 6}" r="6" class="led ${active ? "lit" + (tone ? " " + tone : "") : ""}"><title>${escapeGraphic(label)}</title></circle>`
-      + svgText(x + 14, y, active === null ? `${label} —` : label, "muted");
-  }).join("");
-  content += `<g transform="translate(0 ${displayY - 174})"><rect class="lcd" x="48" y="174" width="504" height="180" rx="18"/>`
-    + svgText(72, 202, e.climate ? t.fan_speed : g.core_fan, "muted")
-    + svgText(300, 267, e.climate ? `${m.level ?? "—"} / ${m.max}` :
-      (m.fanPercentage ?? m.formatted("fan_speed", " %")), "big", "middle");
-  const readout = m.readouts[m.selected];
-  if (readout) content += svgText(72, 310, readout[0], "muted") + svgText(72, 338, readout[1], "value" + (readout[2] ? " " + readout[2] : ""));
-  if (m.readouts.length > 1) content += graphicButton(400, 286, 60, 60, g.previous, "previous", false, "▲")
-    + graphicButton(472, 286, 60, 60, g.next, "next", false, "▼");
-  if (m.canFan) content += graphicButton(72, 210, 76, 66, g.decrease, "decrease", !m.modes.some((v) => Number(v) < m.level), "−")
-    + graphicButton(452, 210, 76, 66, g.increase, "increase", !m.modes.some((v) => Number(v) > m.level), "+");
-  content += '</g>';
   const actions = [];
   if (e.boost_switch) actions.push([m.boost ? `${g.boost} ${e.boost_remaining && m.config.show?.boost_remaining !== false ? m.formatted("boost_remaining", ` ${g.minutes}`) : g.active}` : g.boost, "boost",
     m.boost || !graphicAvailable(m.hass?.states[e.boost_switch]), m.boost]);
@@ -621,6 +708,29 @@ function renderControllerSvg(m) {
   }
   if (e.shower_boost && m.preset && m.config.show?.shower_boost !== false) actions.push([g.shower_action, "shower",
     !graphicAvailable(m.hass.states[e.shower_boost]), m.shower]);
+  const displayY = 106 + Math.ceil(leds.length / 3) * 34;
+  const actionsY = displayY + 180 + 16;
+  // A unit without boost, heating or shower control has no button row: no empty strip under the display.
+  const height = actions.length ? actionsY + 82 + 48 : displayY + 180 + 48;
+  let content = `<rect class="body" x="24" y="24" width="552" height="${height - 48}" rx="24"/>
+    <path class="strip" d="M52 24H548Q576 24 576 52V88H24V52Q24 24 52 24Z"/>`
+    + svgText(48, 63, m.unit.name, "title");
+  content += leds.map(([, label, active, tone, title], i) => {
+    const x = 56 + (i % 3) * 168, y = 116 + Math.floor(i / 3) * 34;
+    return `<circle cx="${x}" cy="${y - 6}" r="6" class="led ${active ? "lit" + (tone ? " " + tone : "") : ""}"><title>${escapeGraphic(title || label)}</title></circle>`
+      + svgText(x + 14, y, active === null ? `${label} —` : label, "muted");
+  }).join("");
+  content += `<g transform="translate(0 ${displayY - 174})"><rect class="lcd" x="48" y="174" width="504" height="180" rx="18"/>`
+    + svgText(72, 202, e.climate ? t.fan_speed : g.core_fan, "muted")
+    + svgText(300, 267, e.climate ? `${m.level ?? "—"} / ${m.max}` :
+      (m.fanPercentage ?? m.formatted("fan_speed", " %")), "big", "middle");
+  const readout = m.readouts[m.selected];
+  if (readout) content += svgText(72, 310, readout[0], "muted") + svgText(72, 338, readout[1], "value" + (readout[2] ? " " + readout[2] : ""));
+  if (m.readouts.length > 1) content += graphicButton(400, 286, 60, 60, g.previous, "previous", false, "▲")
+    + graphicButton(472, 286, 60, 60, g.next, "next", false, "▼");
+  if (m.canFan) content += graphicButton(72, 210, 76, 66, g.decrease, "decrease", !m.modes.some((v) => Number(v) < m.level), "−")
+    + graphicButton(452, 210, 76, 66, g.increase, "increase", !m.modes.some((v) => Number(v) > m.level), "+");
+  content += '</g>';
   content += '<g class="actions">' + actions.map(([label, action, disabled, pressed, title]) =>
     graphicButton(48 + actions.findIndex((item) => item[1] === action) * 172, actionsY, 160, 82, label, action, disabled, label, pressed, title)).join("") + '</g>';
   return graphicSvg(g.controller, content, m.duration, height);
@@ -678,7 +788,7 @@ function graphicPostHeaterSlotOption(raw, strict = false) {
 // shower script is not configured, when show.shower_boost is false, or when the
 // option is hide. Units with a post-heater keep the Heating button.
 function graphicHeatingSlot(config, e, hass) {
-  if (graphicExchangerOptions(config?.exchanger).post_heater) return { type: "heat" };
+  if (effectiveExchanger(config).post_heater) return { type: "heat" };
   const raw = config?.exchanger && typeof config.exchanger === "object" ? config.exchanger.post_heater_slot : undefined;
   const option = graphicPostHeaterSlotOption(raw, false);
   if (option === "hide") return null;
@@ -691,10 +801,10 @@ function graphicHeatingSlot(config, e, hass) {
 }
 function renderExchangerSvg(m) {
   const { e, t, g } = m, bypass = m.on("summer_mode");
-  const opts = graphicExchangerOptions(m.config.exchanger), alt = opts.layout === "outdoor_right";
+  const opts = effectiveExchanger(m.config), alt = opts.layout === "outdoor_right";
   const fanBefore = alt && opts.supply_fan === "before_cell";
   const cell = "M300 288L400 372V456L300 540L200 456V372Z";
-  let content = svgText(32, 38, g.exchanger, "title") + svgText(32, 66, m.unit.name, "muted")
+  let content = svgText(32, 38, g.exchanger, "title") + svgText(32, 66, m.unit.name + (m.setup.modelLabel ? " · " + m.setup.modelLabel : ""), "muted")
     + '<rect class="body unit-casing" x="36" y="194" width="528" height="426" rx="24"/>'
     + '<defs><linearGradient id="extract-gradient" gradientUnits="userSpaceOnUse" x1="350" y1="330" x2="250" y2="498"><stop stop-color="var(--warm)"/><stop offset="1" stop-color="var(--cold)"/></linearGradient>'
     + '<linearGradient id="supply-gradient" gradientUnits="userSpaceOnUse" x1="' + (alt ? 350 : 250) + '" y1="' + (alt ? 498 : 330) + '" x2="' + (alt ? 250 : 350) + '" y2="' + (alt ? 330 : 498) + '"><stop stop-color="var(--cold)"/><stop offset="1" stop-color="var(--warm)"/></linearGradient>'
@@ -754,7 +864,9 @@ function renderExchangerSvg(m) {
     : fan("motor_in",480,390,"supply") + fan("motor_out",110,498,"extract"))
     + '<path class="cell-outline" d="' + cell + '"/>';
   const heater = (role, x, y) => !e[role] ? "" : '<g data-on-stream="supply"><title>' + escapeGraphic(t[role]) + '</title><path data-heater="' + role + '" class="heater ' + (m.on(role) ? 'hot' : '') + '" d="M' + (x-24) + ' ' + y + 'l8 -12 8 24 8 -24 8 24 8 -24 8 12"/></g>';
-  const postHeater = (x, y) => opts.post_heater ? heater("post_heating", x, y) : "";
+  // A hot-water coil gets a small water drop above the coil symbol; electric and unknown types do not.
+  const drop = (x, y) => '<path class="drop" d="M' + x + ' ' + (y-34) + 'q7 9 0 15q-7 -6 0 -15z"/>';
+  const postHeater = (x, y) => !opts.post_heater ? "" : heater("post_heating", x, y) + (m.waterHeater && e.post_heating ? drop(x, y) : "");
   content += alt ? heater("front_heating",520,472) + postHeater(250,300)
     : heater("front_heating",210,284) + postHeater(480,280);
   if (!bypass && (e.efficiency || [e.outdoor,e.extract,e.exhaust].every(Boolean))) content += '<g aria-label="' + escapeGraphic(t.efficiency) + '"><rect class="cell" x="244" y="552" width="112" height="54" rx="10"/>'
@@ -772,9 +884,11 @@ function renderExchangerSvg(m) {
 
 class ValloxGraphicCard extends HTMLElement {
   static getStubConfig() { return { view: "controller" }; }
+  static getConfigForm(hass) { return valloxCardForm(hass); }
   setConfig(config) {
     if (!config || (config.view && !["controller", "exchanger"].includes(config.view))) throw new Error("view: controller | exchanger");
     if (config.exchanger !== undefined) graphicExchangerOptions(config.exchanger, true);
+    validateSetup(config);
     this._config = { ...config, view: config.view || "controller" };
     this._readout = 0;
     this._signature = null;
@@ -850,7 +964,7 @@ class ValloxGraphicCard extends HTMLElement {
     if (action === "boost" && e.boost_switch && !m.boost && graphicAvailable(this._hass.states[e.boost_switch])) {
       call = ["switch", "turn_on", { entity_id: e.boost_switch }];
     }
-    if (action === "heat" && m.canHeat && graphicExchangerOptions(m.config.exchanger).post_heater) call = ["climate", "set_hvac_mode",
+    if (action === "heat" && m.canHeat && effectiveExchanger(m.config).post_heater) call = ["climate", "set_hvac_mode",
       { entity_id: e.climate, hvac_mode: m.value("climate") === "heat" ? "fan_only" : "heat" }];
     if (action === "shower" && e.shower_boost && m.preset && m.config.show?.shower_boost !== false
         && graphicAvailable(this._hass.states[e.shower_boost])) {
@@ -867,6 +981,22 @@ class ValloxGraphicCard extends HTMLElement {
       this._render();
     }
   }
+}
+
+// Setup keys the graphic cards need to resolve the same model, heaters and backend as the strategy.
+// Only valid values are passed, and nothing is added for a legacy config.
+function setupPassThrough(config) {
+  const out = {};
+  if (MODEL_PRESETS[config.model]) out.model = config.model;
+  if (typeof config.model_name === "string" && config.model_name.trim()) out.model_name = config.model_name;
+  if (isPlainObject(config.heaters)) {
+    const h = {};
+    if (typeof config.heaters.pre === "boolean" || config.heaters.pre === "auto") h.pre = config.heaters.pre;
+    if (POST_HEATERS.includes(config.heaters.post)) h.post = config.heaters.post;
+    if (Object.keys(h).length) out.heaters = h;
+  }
+  if (BACKENDS.includes(config.backend) && config.backend !== "auto") out.backend = config.backend;
+  return out;
 }
 
 function graphicOverview(hass, u, t, config) {
@@ -898,6 +1028,7 @@ function graphicOverview(hass, u, t, config) {
     ...(config.animation === "on" || config.animation === "off" ? { animation: config.animation } : {}),
     ...(config.exchanger && typeof config.exchanger === "object"
       ? { exchanger: graphicExchangerOptions(config.exchanger) } : {}),
+    ...setupPassThrough(config),
   }));
   // Pair consecutive half-width entity tiles within each row group. Other cards
   // end the group and must never acquire tile grid options (especially headings).
@@ -940,7 +1071,7 @@ const BUILDERS = {
       ...(show.shower_boost !== false ? showerCards(hass, e, t, config) : []),
       ...(show.auto_humidity !== false ? humidityCards(hass, e, t) : []),
       ...protectionCards(hass, e, t),
-      ...(show.alarms !== false ? alarmCards(hass, e, t) : []),
+      ...(show.alarms !== false ? alarmCards(hass, e, t, resolveSetup(config)) : []),
       ...group(t.air_temperatures, "mdi:thermometer", [
         tile(hass, e.outdoor, t.outdoor, { icon: "mdi:home-import-outline", color: "teal" }),
         tile(hass, e.supply, t.supply, { icon: "mdi:arrow-right-bold-box-outline", color: "green" }),
@@ -1046,18 +1177,392 @@ function buildView(hass, config) {
   return { type: "sections", max_columns: (config && config.max_columns) || 3, sections };
 }
 
+// ---- Installation wizard: detection, form schemas and the visual editor ----
+
+const WIZARD_TEXT = {
+  en: {
+    title: "Vallox dashboard setup", steps: ["Integration", "Unit", "Heaters", "Entities", "Review"],
+    intro: [
+      "Pick the integration that provides your unit. Automatic uses whatever is found; choose a specific one if you have several.",
+      "Name your unit and choose its model. The model sets sensible defaults for the drawing and heaters; you can change each one in the next steps.",
+      "Tell the dashboard which heaters are installed. Anything that is not fitted is hidden.",
+      "These entities were detected for your unit. Change one to override it, or clear it to hide that value.",
+      "Check the result. These settings are saved in the dashboard configuration.",
+    ],
+    back: "Back", next: "Next", detected: "Detected", nothing_detected: "No Vallox integration was found. Choose Manual and map entities in the Entities step.",
+    units: "unit(s)", roles: "Values mapped", entities_total: "entities", hint_diagnostics: "Defrost, alarm and setpoint entities are disabled by default in vallox2mqtt. Enable them under Settings, Devices, Entities (show disabled) to see Defrost and Alarm.",
+    hint_none: "No hints.", resolved: "Resolved settings", from_model: "from model", yours: "your choice", default: "default",
+    yaml: "Configuration (YAML)", variant_new: "valloxesp 2.x (number entities)", variant_old: "valloxesp 1.x or fork",
+    labels: { backend: "Integration", device_id: "Vallox device", name: "Unit name", model: "Model", model_name: "Model label (optional)",
+      pre: "Electric pre-heater (frost protection before the heat exchanger)", post: "Post-heater", layout: "Outdoor air side", supply_fan: "Supply fan position",
+      style: "Dashboard style", animation: "Airflow animation" },
+    helpers: { model_name: "Shown next to the unit name on the exchanger drawing.", supply_fan: "Only used when outdoor air enters on the right.",
+      post: "Not sure keeps the Post-heating button and LED when the integration reports one." },
+    options: {
+      backend: { auto: "Automatic", vallox2mqtt: "vallox2mqtt (valloxesp ESP-01 / ESP32 over RS485, MQTT)", vallox: "Vallox (official Home Assistant integration, network units)",
+        device: "Other integration (ESPHome, MQTT, Modbus ...) - pick the device", manual: "Manual - map every entity yourself" },
+      pre: { auto: "Not sure (use entities if present)", yes: "Fitted", no: "Not fitted" },
+      post: { auto: "Not sure (use entities if present)", none: "None", electric: "Electric post-heater", water: "Hot-water post-heater (water coil)" },
+      layout: { standard: "Left (ValloPlus 500 SE L)", outdoor_right: "Right (ValloPlus 500 SE R)" },
+      supply_fan: { after_cell: "After the heat exchanger", before_cell: "Before the heat exchanger" },
+      style: { graphic: "Graphic (wall controller and animated exchanger)", tiles: "Classic tiles" },
+      animation: { auto: "Automatic (follows reduced motion)", on: "Always on", off: "Off" },
+    },
+    entity_labels: { outdoor: "Outdoor air temperature", supply: "Supply air temperature", extract: "Extract air temperature", exhaust: "Exhaust air temperature",
+      climate: "Climate (fan level)", fan: "Fan", status: "Power status", boost_switch: "Boost / fireplace switch", front_heating: "Pre-heating",
+      post_heating: "Post-heating", summer_mode: "Summer mode / bypass", cell_freeze_alarm: "Heat exchanger defrost", fault_code: "Fault code",
+      error_relay: "Error relay", filter_warning: "Filter warning", service_needed: "Service needed", humidity: "Humidity", co2: "CO2", efficiency: "Heat recovery" },
+  },
+  de: {
+    title: "Vallox-Dashboard einrichten", steps: ["Integration", "Gerät", "Heizregister", "Entitäten", "Prüfen"],
+    intro: [
+      "Wähle die Integration, die dein Gerät bereitstellt. Automatisch nimmt, was gefunden wird; bei mehreren Integrationen wähle eine bestimmte.",
+      "Gib dem Gerät einen Namen und wähle das Modell. Das Modell setzt sinnvolle Vorgaben für Zeichnung und Heizregister; jede lässt sich in den nächsten Schritten ändern.",
+      "Sag dem Dashboard, welche Heizregister eingebaut sind. Was nicht eingebaut ist, wird ausgeblendet.",
+      "Diese Entitäten wurden für dein Gerät erkannt. Ändere eine, um sie zu überschreiben, oder leere sie, um den Wert auszublenden.",
+      "Prüfe das Ergebnis. Die Einstellungen werden in der Dashboard-Konfiguration gespeichert.",
+    ],
+    back: "Zurück", next: "Weiter", detected: "Erkannt", nothing_detected: "Keine Vallox-Integration gefunden. Wähle Manuell und ordne die Entitäten im Schritt Entitäten zu.",
+    units: "Gerät(e)", roles: "Werte zugeordnet", entities_total: "Entitäten", hint_diagnostics: "Abtau-, Alarm- und Sollwert-Entitäten sind bei vallox2mqtt standardmäßig deaktiviert. Aktiviere sie unter Einstellungen, Geräte, Entitäten (Deaktivierte anzeigen), um Abtauung und Alarm zu sehen.",
+    hint_none: "Keine Hinweise.", resolved: "Ermittelte Einstellungen", from_model: "vom Modell", yours: "deine Wahl", default: "Standard",
+    yaml: "Konfiguration (YAML)", variant_new: "valloxesp 2.x (Number-Entitäten)", variant_old: "valloxesp 1.x oder Fork",
+    labels: { backend: "Integration", device_id: "Vallox-Gerät", name: "Gerätename", model: "Modell", model_name: "Modellbezeichnung (optional)",
+      pre: "Elektrisches Vorheizregister (Frostschutz vor dem Wärmetauscher)", post: "Nachheizregister", layout: "Seite der Außenluft", supply_fan: "Position des Zuluftventilators",
+      style: "Dashboard-Stil", animation: "Luftstrom-Animation" },
+    helpers: { model_name: "Wird neben dem Gerätenamen in der Wärmetauscher-Zeichnung angezeigt.", supply_fan: "Nur relevant, wenn die Außenluft rechts eintritt.",
+      post: "Unsicher behält die Nachheizungs-Taste und -LED, wenn die Integration eine meldet." },
+    options: {
+      backend: { auto: "Automatisch", vallox2mqtt: "vallox2mqtt (valloxesp ESP-01 / ESP32 über RS485, MQTT)", vallox: "Vallox (offizielle Home-Assistant-Integration, Netzwerkgeräte)",
+        device: "Andere Integration (ESPHome, MQTT, Modbus ...) - Gerät wählen", manual: "Manuell - jede Entität selbst zuordnen" },
+      pre: { auto: "Unsicher (Entitäten verwenden, falls vorhanden)", yes: "Eingebaut", no: "Nicht eingebaut" },
+      post: { auto: "Unsicher (Entitäten verwenden, falls vorhanden)", none: "Keines", electric: "Elektrisches Nachheizregister", water: "Warmwasser-Nachheizregister (Wasserregister)" },
+      layout: { standard: "Links (ValloPlus 500 SE L)", outdoor_right: "Rechts (ValloPlus 500 SE R)" },
+      supply_fan: { after_cell: "Nach dem Wärmetauscher", before_cell: "Vor dem Wärmetauscher" },
+      style: { graphic: "Grafisch (Wandregler und animierter Tauscher)", tiles: "Klassische Kacheln" },
+      animation: { auto: "Automatisch (folgt reduzierter Bewegung)", on: "Immer an", off: "Aus" },
+    },
+    entity_labels: { outdoor: "Außenlufttemperatur", supply: "Zulufttemperatur", extract: "Ablufttemperatur", exhaust: "Fortlufttemperatur",
+      climate: "Klima (Lüfterstufe)", fan: "Lüfter", status: "Betriebsstatus", boost_switch: "Boost- / Kaminschalter", front_heating: "Vorheizung",
+      post_heating: "Nachheizung", summer_mode: "Sommerbetrieb / Bypass", cell_freeze_alarm: "Wärmetauscher-Abtauung", fault_code: "Fehlercode",
+      error_relay: "Störmelderelais", filter_warning: "Filterwarnung", service_needed: "Wartung fällig", humidity: "Luftfeuchte", co2: "CO2", efficiency: "Wärmerückgewinnung" },
+  },
+};
+const wizardText = (hass) => WIZARD_TEXT[texts(hass) === TEXT.de ? "de" : "en"];
+
+// Roles the Entities step lets you map by hand, with the entity domains each accepts.
+const WIZARD_ENTITY_ROLES = [
+  ["outdoor", ["sensor"]], ["supply", ["sensor"]], ["extract", ["sensor"]], ["exhaust", ["sensor"]],
+  ["climate", ["climate"]], ["fan", ["fan"]], ["status", ["binary_sensor"]], ["boost_switch", ["switch"]],
+  ["front_heating", ["binary_sensor"]], ["post_heating", ["binary_sensor"]], ["summer_mode", ["binary_sensor"]],
+  ["cell_freeze_alarm", ["binary_sensor"]], ["fault_code", ["sensor"]], ["error_relay", ["binary_sensor"]],
+  ["filter_warning", ["binary_sensor"]], ["service_needed", ["binary_sensor"]],
+  ["humidity", ["sensor"]], ["co2", ["sensor"]], ["efficiency", ["sensor"]],
+];
+
+function unitSummary(u) {
+  const variant = u.platform === "vallox2mqtt" && u.e.bypass_setpoint
+    ? (u.e.bypass_setpoint.startsWith("number.") ? "new" : "old") : null;
+  return { name: u.name, deviceId: u.deviceId, platform: u.platform, roles: Object.keys(u.e).length, entities: u.all.length, variant,
+    missingDiagnostics: u.platform === "vallox2mqtt" && !u.e.cell_freeze_alarm };
+}
+
+/** What can be used here: [{id, units: [{name, deviceId, roles, entities, variant, missingDiagnostics}]}]. */
+function detectBackends(hass) {
+  const out = [];
+  for (const platform of PLATFORMS) {
+    const units = findUnits(hass, platform).map(unitSummary);
+    if (units.length) out.push({ id: platform, units });
+  }
+  // Devices of other integrations that look like a Vallox. Devices the two supported integrations already
+  // cover are not repeated, and a device with no recognisable entity is left to manual mapping.
+  const covered = new Set(out.flatMap((d) => d.units.map((u) => u.deviceId)));
+  const others = new Set();
+  for (const ent of Object.values(hass.entities || {})) {
+    if (!ent.device_id || covered.has(ent.device_id) || PLATFORMS.includes(ent.platform) || !hass.states[ent.entity_id]) continue;
+    const d = (hass.devices || {})[ent.device_id];
+    if (!d || !/vallox|helios/i.test([d.manufacturer, d.model, d.name_by_user, d.name].filter(Boolean).join(" "))) continue;
+    others.add(ent.device_id);
+  }
+  const units = [...others].flatMap((id) => findUnits(hass, "device", id).map(unitSummary)).filter((u) => u.roles > 0);
+  if (units.length) out.push({ id: "device", units });
+  return out;
+}
+
+const cleanConfig = (c) => {
+  for (const k of ["heaters", "exchanger"]) if (isPlainObject(c[k]) && !Object.keys(c[k]).length) delete c[k];
+  if (isPlainObject(c.entities) && !Object.keys(c.entities).length) delete c.entities;
+  return c;
+};
+
+/** Everything the wizard shows, derived from the config: effective values and where each came from. */
+function wizardView(config, hass) {
+  config = config || {};
+  const setup = resolveSetup(config), preset = setup.preset;
+  const heat = isPlainObject(config.heaters) ? config.heaters : {};
+  const ex = isPlainObject(config.exchanger) ? config.exchanger : {};
+  const source = (explicit) => explicit ? "yours" : preset && preset !== MODEL_PRESETS.generic ? "from_model" : "default";
+  const detected = pickUnits(hass, { ...config, entities: undefined })[0];
+  const detectedRoles = detected ? detected.e : {};
+  const entities = { ...detectedRoles };
+  if (isPlainObject(config.entities)) for (const [r, id] of Object.entries(config.entities)) if (id) entities[r] = id; else delete entities[r];
+  return {
+    setup, detection: detectBackends(hass), detectedRoles, entities,
+    values: {
+      backend: setup.backend, device_id: config.device_id || "", name: config.name || "", model: config.model || "generic",
+      model_name: config.model_name || "",
+      pre: setup.heaters.pre === null ? "auto" : setup.heaters.pre ? "yes" : "no",
+      post: setup.heaters.post || "auto",
+      layout: setup.exchanger.layout, supply_fan: setup.exchanger.supply_fan,
+      style: config.style === "graphic" ? "graphic" : "tiles", animation: ["on", "off"].includes(config.animation) ? config.animation : "auto",
+    },
+    source: {
+      pre: source(heat.pre !== undefined), post: source(heat.post !== undefined || typeof ex.post_heater === "boolean"),
+      layout: source(ex.layout !== undefined), supply_fan: source(ex.supply_fan !== undefined),
+    },
+  };
+}
+
+/** Apply one wizard field to a config and return the new config. Only differences from the model preset are stored. */
+function wizardSet(config, field, value) {
+  const c = JSON.parse(JSON.stringify(config || {}));
+  const preset = MODEL_PRESETS[c.model] || null;
+  const setOrDelete = (obj, key, v, def) => { if (v === undefined || v === null || v === "" || v === def) delete obj[key]; else obj[key] = v; };
+  if (field === "backend") {
+    setOrDelete(c, "backend", value, "auto");
+    if (value !== "device") delete c.device_id;
+  } else if (field === "device_id") setOrDelete(c, "device_id", value);
+  else if (field === "name") setOrDelete(c, "name", typeof value === "string" ? value.trim() : value);
+  else if (field === "model") setOrDelete(c, "model", value, "generic");
+  else if (field === "model_name") setOrDelete(c, "model_name", typeof value === "string" ? value.trim() : value);
+  else if (field === "style") setOrDelete(c, "style", value === "graphic" ? "graphic" : undefined);
+  else if (field === "animation") setOrDelete(c, "animation", value, "auto");
+  else if (field === "pre" || field === "post") {
+    const key = field === "pre" ? "pre" : "post";
+    const next = MODEL_PRESETS[c.model] || null;
+    const v = field === "pre" ? (value === "yes" ? true : value === "no" ? false : "auto") : value;
+    const preDefault = next?.heaters?.[key];
+    const def = preDefault === undefined ? "auto" : preDefault;
+    c.heaters = isPlainObject(c.heaters) ? c.heaters : {};
+    if (v === def) delete c.heaters[key]; else c.heaters[key] = v;
+    if (field === "post" && isPlainObject(c.exchanger)) delete c.exchanger.post_heater;
+  } else if (field === "layout" || field === "supply_fan") {
+    const def = { layout: "standard", supply_fan: "after_cell", ...(preset?.exchanger || {}) }[field];
+    c.exchanger = isPlainObject(c.exchanger) ? c.exchanger : {};
+    setOrDelete(c.exchanger, field, value, def);
+  } else if (field.startsWith("entity:")) {
+    throw new Error("use wizardSetEntity for entities");
+  }
+  return cleanConfig(c);
+}
+
+/** Override (or clear) one entity role. Equal to the detected entity: no override. Cleared where one was detected: hide it. */
+function wizardSetEntity(config, role, value, detectedRoles) {
+  const c = JSON.parse(JSON.stringify(config || {}));
+  c.entities = isPlainObject(c.entities) ? c.entities : {};
+  const detected = (detectedRoles || {})[role];
+  if (value && value === detected) delete c.entities[role];
+  else if (value) c.entities[role] = value;
+  else if (detected) c.entities[role] = null;
+  else delete c.entities[role];
+  return cleanConfig(c);
+}
+
+function wizardSchema(step, view, W) {
+  const sel = (name, values, mode) => ({ name, selector: { select: { mode: mode || "dropdown", options: values.map((v) => ({ value: v, label: W.options[name][v] })) } } });
+  if (step === 0) {
+    const detectedIds = new Set(view.detection.map((d) => d.id));
+    const options = BACKENDS.map((v) => ({ value: v, label: W.options.backend[v] + (detectedIds.has(v) ? ` (${W.detected.toLowerCase()})` : "") }));
+    return [{ name: "backend", selector: { select: { mode: "list", options } } },
+      ...(view.values.backend === "device" ? [{ name: "device_id", selector: { device: {} } }] : [])];
+  }
+  if (step === 1) {
+    return [{ name: "name", selector: { text: {} } },
+      { name: "model", selector: { select: { mode: "dropdown", options: Object.entries(MODEL_PRESETS).map(([value, p]) => ({ value, label: p.label })) } } },
+      ...(view.values.model === "generic" ? [{ name: "model_name", selector: { text: {} } }] : [])];
+  }
+  if (step === 2) return [sel("pre", ["auto", "yes", "no"]), sel("post", POST_HEATERS)];
+  if (step === 3) return WIZARD_ENTITY_ROLES.map(([role, domain]) => ({ name: role, selector: { entity: { domain } } }));
+  return [sel("layout", EXCHANGER_LAYOUTS), ...(view.values.layout === "outdoor_right" ? [sel("supply_fan", EXCHANGER_SUPPLY_FANS)] : []),
+    sel("style", ["graphic", "tiles"]), sel("animation", ["auto", "on", "off"])];
+}
+
+function toYaml(value, indent = 0) {
+  const pad = "  ".repeat(indent);
+  const scalar = (v) => v === null ? "null" : typeof v === "string"
+    ? (/^[A-Za-z0-9_./:-]+$/.test(v) && !/^(true|false|null|yes|no|on|off|[-+]?[0-9.]+)$/i.test(v) ? v : JSON.stringify(v)) : String(v);
+  return Object.entries(value).map(([k, v]) => isPlainObject(v)
+    ? `${pad}${k}:\n${toYaml(v, indent + 1)}` : `${pad}${k}: ${scalar(v)}`).join("\n");
+}
+
+class ValloxDashboardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this._step = 0;
+    this._config = { type: "custom:vallox-ventilation" };
+    this.attachShadow({ mode: "open" });
+  }
+  set kind(value) { this._kind = value; }
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (this._form) this._form.hass = hass;
+    if (first || this._detectKey !== this._detectionKey()) this._render();
+  }
+  get hass() { return this._hass; }
+  // Cheap: re-render only when entities appear or disappear, not on every state change.
+  _detectionKey() { return this._hass ? String(Object.keys(this._hass.entities || {}).length) : ""; }
+  setConfig(config) {
+    const next = { ...(config || {}) };
+    if (JSON.stringify(next) === JSON.stringify(this._config) && this._built) return;
+    this._config = next;
+    this._render();
+  }
+  _emit(config) {
+    this._config = config;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+    this._refreshSide();
+  }
+  _go(step) { this._step = Math.max(0, Math.min(4, step)); this._render(); }
+  _render() {
+    if (!this._hass) return;
+    const W = wizardText(this._hass), root = this.shadowRoot;
+    this._built = true;
+    this._detectKey = this._detectionKey();
+    const view = wizardView(this._config, this._hass);
+    root.replaceChildren();
+    const style = document.createElement("style");
+    style.textContent = `:host{display:block;color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,inherit)}
+      h2{margin:0 0 12px;font-size:20px;font-weight:500}
+      ol{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:0 0 16px;padding:0}
+      li button{border:1px solid var(--divider-color);background:none;color:inherit;border-radius:16px;padding:6px 14px;font:inherit;cursor:pointer}
+      li button[aria-current=step]{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color)}
+      p.intro{margin:0 0 16px;color:var(--secondary-text-color)}
+      .side{margin-top:16px;display:grid;gap:8px}
+      .item{border:1px solid var(--divider-color);border-radius:12px;padding:10px 14px;background:var(--card-background-color,transparent)}
+      .item b{font-weight:500}.muted{color:var(--secondary-text-color)}
+      table{border-collapse:collapse;width:100%}td{padding:4px 0;vertical-align:top}td:first-child{color:var(--secondary-text-color);padding-right:12px}
+      pre{margin:0;padding:12px;border-radius:8px;overflow:auto;background:var(--secondary-background-color);font-size:13px}
+      .nav{display:flex;justify-content:space-between;margin-top:20px}
+      .nav button{border:0;border-radius:18px;padding:8px 20px;font:inherit;font-weight:500;cursor:pointer;background:var(--primary-color);color:var(--text-primary-color,#fff)}
+      .nav button.ghost{background:none;color:var(--primary-color)}.nav button[disabled]{visibility:hidden}`;
+    const title = document.createElement("h2"); title.textContent = W.title;
+    const steps = document.createElement("ol");
+    W.steps.forEach((label, i) => {
+      const li = document.createElement("li"), b = document.createElement("button");
+      b.type = "button"; b.textContent = `${i + 1}. ${label}`;
+      if (i === this._step) b.setAttribute("aria-current", "step");
+      b.addEventListener("click", () => this._go(i));
+      li.append(b); steps.append(li);
+    });
+    const intro = document.createElement("p"); intro.className = "intro"; intro.textContent = W.intro[this._step];
+    const form = document.createElement("ha-form");
+    const entityStep = this._step === 3;
+    form.hass = this._hass;
+    form.schema = wizardSchema(this._step, view, W);
+    form.data = entityStep ? view.entities : view.values;
+    form.computeLabel = (s) => entityStep ? W.entity_labels[s.name] : W.labels[s.name];
+    form.computeHelper = (s) => entityStep ? undefined : W.helpers[s.name];
+    form.addEventListener("value-changed", (ev) => {
+      ev.stopPropagation();
+      const data = ev.detail.value, old = this._step === 3 ? wizardView(this._config, this._hass).entities : wizardView(this._config, this._hass).values;
+      let config = this._config;
+      for (const key of Object.keys(data)) {
+        if ((data[key] ?? "") === (old[key] ?? "")) continue;
+        config = this._step === 3 ? wizardSetEntity(config, key, data[key], wizardView(config, this._hass).detectedRoles) : wizardSet(config, key, data[key]);
+      }
+      if (config === this._config) return;
+      const rebuild = this._step <= 2 && ["backend", "model"].some((k) => (data[k] ?? "") !== (old[k] ?? ""));
+      this._emit(config);
+      if (rebuild) this._render();
+    });
+    this._form = form;
+    this._side = document.createElement("div"); this._side.className = "side";
+    const nav = document.createElement("div"); nav.className = "nav";
+    const back = document.createElement("button"), next = document.createElement("button");
+    back.type = next.type = "button"; back.className = "ghost"; back.textContent = W.back; next.textContent = W.next;
+    back.disabled = this._step === 0; next.disabled = this._step === 4;
+    back.addEventListener("click", () => this._go(this._step - 1)); next.addEventListener("click", () => this._go(this._step + 1));
+    nav.append(back, next);
+    root.append(style, title, steps, intro, form, this._side, nav);
+    this._refreshSide();
+  }
+  _refreshSide() {
+    if (!this._side || !this._hass) return;
+    const W = wizardText(this._hass), view = wizardView(this._config, this._hass), side = this._side;
+    side.replaceChildren();
+    const item = (html) => { const d = document.createElement("div"); d.className = "item"; d.append(...html); side.append(d); return d; };
+    const text = (s, cls) => { const n = document.createElement(cls === "b" ? "b" : "span"); if (cls === "muted") n.className = "muted"; n.textContent = s; return n; };
+    const hint = view.detection.some((d) => d.units.some((u) => u.missingDiagnostics));
+    if (this._step === 0) {
+      if (!view.detection.length) item([text(W.nothing_detected, "muted")]);
+      for (const d of view.detection) for (const u of d.units) {
+        const variant = u.variant ? ` · ${u.variant === "new" ? W.variant_new : W.variant_old}` : "";
+        item([text(`${W.detected}: `, "muted"), text(`${d.id}${variant}`, "b"), document.createElement("br"),
+          text(`${u.name} · ${W.roles}: ${u.roles} · ${W.entities_total}: ${u.entities}`, "muted")]);
+      }
+      if (hint) item([text(W.hint_diagnostics, "muted")]);
+    } else if (this._step === 4) {
+      const table = document.createElement("table");
+      const rows = [
+        [W.labels.backend, W.options.backend[view.values.backend]], [W.labels.name, this._config.name || "—"],
+        [W.labels.model, (MODEL_PRESETS[view.values.model] || MODEL_PRESETS.generic).label],
+        [W.labels.pre, `${W.options.pre[view.values.pre]} (${W[view.source.pre]})`],
+        [W.labels.post, `${W.options.post[view.values.post]} (${W[view.source.post]})`],
+        [W.labels.layout, `${W.options.layout[view.values.layout]} (${W[view.source.layout]})`],
+      ];
+      for (const [k, v] of rows) { const tr = table.insertRow(); tr.insertCell().textContent = k; tr.insertCell().textContent = v; }
+      item([text(W.resolved, "b"), table]);
+      if (hint) item([text(W.hint_diagnostics, "muted")]);
+      const pre = document.createElement("pre");
+      pre.textContent = toYaml({ type: "custom:vallox-ventilation", ...this._config });
+      item([text(W.yaml, "b"), pre]);
+    }
+  }
+}
+
+// Visual form for the graphic card's editor (HA renders it with ha-form).
+function valloxCardForm(hass) {
+  const W = wizardText(hass || {});
+  const sel = (name, values, group) => ({ name, selector: { select: { mode: "dropdown", options: values.map((v) => ({ value: v, label: W.options[group || name][v] })) } } });
+  return {
+    schema: [
+      { name: "view", selector: { select: { mode: "dropdown", options: [{ value: "controller", label: "Controller" }, { value: "exchanger", label: "Heat exchanger" }] } } },
+      { name: "name", selector: { text: {} } },
+      { name: "model", selector: { select: { mode: "dropdown", options: Object.entries(MODEL_PRESETS).map(([value, p]) => ({ value, label: p.label })) } } },
+      { type: "expandable", name: "heaters", title: W.steps[2], schema: [sel("post", POST_HEATERS)] },
+      { type: "expandable", name: "exchanger", title: W.labels.layout, schema: [sel("layout", EXCHANGER_LAYOUTS), sel("supply_fan", EXCHANGER_SUPPLY_FANS)] },
+      sel("animation", ["auto", "on", "off"]),
+    ],
+    computeLabel: (s) => ({ view: "View", name: W.labels.name, model: W.labels.model, post: W.labels.post, layout: W.labels.layout,
+      supply_fan: W.labels.supply_fan, animation: W.labels.animation })[s.name],
+  };
+}
+
+const wizardElement = (kind) => {
+  const editor = document.createElement("vallox-dashboard-editor");
+  editor.kind = kind;
+  return editor;
+};
+
 class ValloxSectionStrategy extends HTMLElement {
   static registryDependencies = ["entities", "devices"];
+  static getConfigElement() { return wizardElement("section"); }
+  static getStubConfig() { return { type: "custom:vallox-ventilation", style: "graphic", section: "overview" }; }
   static async generate(config, hass) { return buildSection(hass, config); }
 }
 
 class ValloxViewStrategy extends HTMLElement {
   static registryDependencies = ["entities", "devices"];
+  static getConfigElement() { return wizardElement("view"); }
   static async generate(config, hass) { return buildView(hass, config); }
 }
 
 class ValloxDashboardStrategy extends HTMLElement {
   static registryDependencies = ["entities", "devices"];
+  // The installation wizard opens before the dashboard is created (Home Assistant 2026.5+).
+  static configRequired = true;
+  static getConfigElement() { return wizardElement("dashboard"); }
+  static getCreateSuggestions() { return { title: "Ventilation", icon: "mdi:hvac" }; }
   static async generate(config, hass) {
     const t = texts(hass);
     return {
@@ -1080,6 +1585,7 @@ class ValloxDashboardStrategy extends HTMLElement {
 // keep checking until Home Assistant's own registry is in place and has ours.
 const ELEMENTS = [
   ["vallox-graphic-card", ValloxGraphicCard],
+  ["vallox-dashboard-editor", ValloxDashboardEditor],
   ["ll-strategy-section-vallox-ventilation", ValloxSectionStrategy],
   ["ll-strategy-view-vallox-ventilation", ValloxViewStrategy],
   ["ll-strategy-dashboard-vallox-ventilation", ValloxDashboardStrategy],
@@ -1116,5 +1622,16 @@ if (!window.customCards.some((c) => c.type === "vallox-graphic-card")) window.cu
   type: "vallox-graphic-card", name: "Vallox graphic", description: "Original digital controller / heat exchanger · Digitalregler / Wärmetauscher",
   preview: true,
 });
+// Home Assistant 2026.5+ lists registered strategies in the "add dashboard" dialog (2026.11+ for sections).
+window.customStrategies = window.customStrategies || [];
+for (const [strategyType, description] of [["dashboard", "Graphic wall controller and heat exchanger for Vallox units, with a setup wizard."],
+  ["section", "One Vallox section: controller, exchanger and status tiles."]]) {
+  if (!window.customStrategies.some((c) => c.type === "vallox-ventilation" && c.strategyType === strategyType)) window.customStrategies.push({
+    type: "vallox-ventilation", strategyType, name: "Vallox ventilation", description,
+    documentationURL: "https://github.com/silviuk/vallox-dashboard",
+  });
+}
 window.valloxDashboard = { version: VALLOX_DASHBOARD_VERSION, buildSection, buildView, findUnits, SECTIONS,
-  graphicModel, renderControllerSvg, renderExchangerSvg, graphicExchangerOptions, graphicHeatingSlot };
+  graphicModel, renderControllerSvg, renderExchangerSvg, graphicExchangerOptions, graphicHeatingSlot,
+  resolveSetup, effectiveExchanger, detectBackends, wizardView, wizardSet, wizardSetEntity, wizardSchema, valloxCardForm,
+  MODEL_PRESETS, BACKENDS, POST_HEATERS, WIZARD_TEXT, toYaml };

@@ -32,13 +32,17 @@
 <header><h1>Vallox · Graphic style</h1><p>Original MIT artwork · offline sample · 1.2.11</p></header>
 <main id="cards"></main><div id="actions" role="status"></div>
 <script src="sample-data.js"></script>
+<script src="sample-core.js"></script>
 <script src="../../dist/vallox-dashboard.js"></script>
 <script>
   const params = new URLSearchParams(location.search);
   document.body.classList.toggle("dark", params.get("theme") === "dark");
   document.body.classList.toggle("narrow", ["phone", "narrow"].includes(params.get("layout")));
   document.body.classList.toggle("wide", params.get("layout") === "wide");
-  const hass = window.valloxGraphicSample;
+  const hass = params.get("hass") === "core" ? window.valloxCoreSample : window.valloxGraphicSample;
+  // ?config={"model":"valloplus_500_se_r","heaters":{"post":"water"}} adds setup keys (model, heaters, backend, ...).
+  const setup = JSON.parse(params.get("config") || "{}");
+  if (params.get("cellstate") && hass.states["sensor.vallox_cell_state"]) hass.states["sensor.vallox_cell_state"].state = params.get("cellstate");
   hass.locale = { language: params.get("lang") || "en" };
   // Deliberately local: taps only record payloads; this harness has no HA connection.
   hass.callService = async (...args) => { document.querySelector("#actions").textContent = JSON.stringify(args); };
@@ -95,8 +99,8 @@
     || params.get("defrost") === "on" || params.get("variant") === "defrost" || params.get("groups") === "protection";
   const extraHeading = (c) => c && (c.icon === "mdi:alert" || c.icon === "mdi:snowflake-thermometer");
   const configs = params.has("view")
-    ? [{type:"custom:vallox-graphic-card",view:params.get("view"),grid_options:{columns:12,rows:"auto"},...(animation?{animation}:{}),...exchangerOptions}]
-    : window.valloxDashboard.buildSection(hass, {style:"graphic",section:"overview",...(animation?{animation}:{}),...exchangerOptions}).cards;
+    ? [{type:"custom:vallox-graphic-card",view:params.get("view"),grid_options:{columns:12,rows:"auto"},...(animation?{animation}:{}),...exchangerOptions,...setup}]
+    : window.valloxDashboard.buildSection(hass, {style:"graphic",section:"overview",...(animation?{animation}:{}),...exchangerOptions,...setup}).cards;
   let graphics = 0, seenExtra = false;
   for (const config of configs) {
     const graphic = config.type === "custom:vallox-graphic-card";
