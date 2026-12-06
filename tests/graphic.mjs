@@ -123,11 +123,13 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const dash = await defined["ll-strategy-dashboard-vallox-ventilation"].generate({ style: "graphic", show: { controller: false } }, hass);
   const activeBoost = clone(); activeBoost.states[roles.boost_remaining].state = "12";
   const controller = render("controller", activeBoost);
-  check((controller.match(/<text[^>]*>Boost 12 min<\/text>/g) || []).length === 1
-    && !controller.includes("Built-in boost time left"), "controller shows boost countdown once, without footer");
-  check(render("exchanger", activeBoost).includes("Boost · 12 min")
+  check((controller.match(/<text[^>]*>L8 · 12 min<\/text>/g) || []).length === 1
+    && controller.includes('aria-label="Boost · L8 · 12 min"')
+    && controller.includes(">Boost</text>")
+    && !controller.includes("Built-in boost time left"), "controller shows Boost · L8 · remaining, without footer");
+  check(render("exchanger", activeBoost).includes("Boost · L8 · 12 min")
     && render("exchanger", activeBoost).includes('aria-label="Fan speed"')
-    && !render("exchanger", activeBoost, { show_status: false }).includes("Boost · 12 min")
+    && !render("exchanger", activeBoost, { show_status: false }).includes("Boost · L8 · 12 min")
     && !render("exchanger", activeBoost, { show_status: false }).includes('aria-label="Fan speed"'),
     "standalone status defaults on; show_status hides fan and boost badges");
   const crossing = render("exchanger");
@@ -259,8 +261,8 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
     "default winter exchanger SVG is byte-identical to 1.2.8");
   check(sha(summer) === "7a85a6e51f1cde0b3431d9ae293a7ed2082b8c536396956a721e7d114478e406",
     "open-bypass exchanger SVG carries no defrost text");
-  check(sha(render("controller")) === "228baf88890fd619bc18608872154020322b886de20861f89850aa91123c185e",
-    "default controller SVG: 1.2.8 layout plus the Defrost LED row");
+  check(sha(render("controller")) === "a629bc18669c35bc4385d51613e3672147a695f431d2cb0b9dd6684d0efa673c",
+    "default controller SVG includes Defrost LED and Boost · L8 · 45 min label");
   const faultSvg = (h, n = 0) => {
     const m0 = model(h);
     const i = m0.readouts.findIndex((r) => r[0] === m0.t.fault_code);
@@ -304,14 +306,16 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const slotBtn = (svg) => svg.match(/<g role="button"[^>]*data-action="shower_slot"[^>]*>[\s\S]*?<\/g>/)?.[0] || "";
   check(!postLed(noPostCtrl) && postLed(render("controller", postOn)),
     "post_heater: false also drops the post-heating LED from the controller");
-  check(!heatBtn(noPostCtrl) && slotBtn(noPostCtrl).includes('aria-label="Shower 30 min"')
-    && slotBtn(noPostCtrl).includes(">Shower 30 min</text>") && slotBtn(noPostCtrl).includes("aria-disabled=\"false\"")
+  check(!heatBtn(noPostCtrl) && slotBtn(noPostCtrl).includes('aria-label="Shower · L6 · 30 min"')
+    && slotBtn(noPostCtrl).includes(">Shower</text>") && slotBtn(noPostCtrl).includes(">L6 · 30 min</text>")
+    && slotBtn(noPostCtrl).includes("aria-disabled=\"false\"")
     && slotBtn(noPostCtrl).includes('aria-pressed="false"') && !slotBtn(noPostCtrl).includes('class="button on"')
     && heatBtn(render("controller")).includes('aria-label="Heating"') && heatBtn(render("controller")).includes("aria-disabled=\"false\""),
-    "post_heater: false replaces Heating with a Shower 30 min button; default stays Heating and enabled");
+    "post_heater: false replaces Heating with Shower · L6 · 30 min; default stays Heating and enabled");
   const noPostDe = render("controller", { ...hass, locale: { language: "de" } }, { exchanger: { post_heater: false } });
-  check(!heatBtn(noPostDe) && slotBtn(noPostDe).includes(">Duschen 30 Min</text>") && slotBtn(noPostDe).includes('aria-label="Duschen 30 Min"'),
-    "post_heater: false uses German Shower 30 min label in the Heating slot");
+  check(!heatBtn(noPostDe) && slotBtn(noPostDe).includes(">Duschen</text>") && slotBtn(noPostDe).includes(">L6 · 30 Min</text>")
+    && slotBtn(noPostDe).includes('aria-label="Duschen · L6 · 30 Min"'),
+    "post_heater: false uses German Shower · L6 · 30 Min label in the Heating slot");
   const heated = clone(); heated.states[roles.climate].state = "heat";
   check(!heatBtn(render("controller", heated, { exchanger: { post_heater: false } }))
     && slotBtn(render("controller", heated, { exchanger: { post_heater: false } })).includes('aria-pressed="false"')
@@ -324,7 +328,8 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const hiddenSlot = render("controller", hass, { exchanger: { post_heater: false, post_heater_slot: "hide" } });
   check(!heatBtn(hiddenSlot) && !slotBtn(hiddenSlot), "post_heater_slot: hide leaves the Heating slot empty");
   const customSlot = render("controller", hass, { exchanger: { post_heater: false, post_heater_slot: { minutes: 20, level: 7 } } });
-  check(slotBtn(customSlot).includes('aria-label="Shower 20 min"'), "post_heater_slot can pick another duration");
+  check(slotBtn(customSlot).includes('aria-label="Shower · L7 · 20 min"') && slotBtn(customSlot).includes(">L7 · 20 min</text>"),
+    "post_heater_slot can pick another duration and level");
   const noShower = clone(); delete noShower.states[roles.shower_boost];
   const noShowerSvg = render("controller", noShower, { exchanger: { post_heater: false } });
   check(!heatBtn(noShowerSvg) && !slotBtn(noShowerSvg), "without a shower script the Heating slot is hidden");
@@ -540,12 +545,27 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   await card._action("increase"); check(calls.length === 0, "fan clamps at mapped maximum");
   live.states[roles.climate].attributes.fan_modes = ["1", "3", "5"]; live.states[roles.climate].attributes.fan_mode = "3"; card.hass = live;
   await card._action("increase"); check(calls.pop()?.[2].fan_mode === "5", "fan respects sparse advertised modes");
+  live.states[roles.maximum_fan_speed].state = "8";
+  live.states[roles.climate].attributes.fan_modes = ["1", "2", "3", "4", "5", "6", "7", "8"];
+  live.states[roles.climate].attributes.fan_mode = "3"; card.hass = live;
   await card._action("boost");
-  check(JSON.stringify(calls.pop()) === JSON.stringify(["switch", "turn_on", { entity_id: roles.boost_switch }]), "boost only turns on");
-  live.states[roles.boost_remaining].state = "12"; card.hass = live; await card._action("boost");
-  check(calls.length === 0 && html.includes("12 min") && html.includes("aria-disabled=\"true\"")
-    && html.includes("aria-pressed=\"true\"") && html.includes('class="button on"'),
-    "active boost disabled with countdown and on-state fill");
+  check(JSON.stringify(calls.pop()) === JSON.stringify(["switch", "turn_on", { entity_id: roles.boost_switch }]), "idle boost turns the switch on and remembers the fan level");
+  live.states[roles.boost_switch].state = "on";
+  live.states[roles.boost_remaining].state = "12";
+  live.states[roles.climate].attributes.fan_mode = "8";
+  card.hass = live; await card._action("boost");
+  check(JSON.stringify(calls.pop()) === JSON.stringify(["climate", "set_fan_mode", { entity_id: roles.climate, fan_mode: "3" }])
+    && html.includes("L8 · 12 min") && html.includes("aria-disabled=\"false\"")
+    && html.includes("aria-pressed=\"true\"") && html.includes('class="button on"')
+    && html.includes("cannot cancel built-in boost"),
+    "active boost stays enabled, shows remaining time, and a second press restores the previous fan level");
+  // No remembered level (as after a reload): do not guess a fan speed or re-activate.
+  card._boostPrevLevel = null; calls.length = 0;
+  await card._action("boost");
+  check(calls.length === 0, "active boost without a remembered level does not call a service");
+  live.states[roles.boost_switch].state = "off";
+  live.states[roles.boost_remaining].state = "0";
+  live.states[roles.climate].attributes.fan_mode = "3";
   live.states[roles.climate].state = "fan_only"; card.hass = live; await card._action("heat");
   check(calls.pop()?.[2].hvac_mode === "heat", "heat toggle from fan_only");
   live.states[roles.climate].state = "heat"; card.hass = live; await card._action("heat");
@@ -554,11 +574,22 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   card.setConfig({ view: "controller", exchanger: { post_heater: false } }); card.hass = live;
   await card._action("heat");
   check(calls.length === 0 && !html.includes('data-action="heat"') && html.includes('data-action="shower_slot"')
-    && html.includes("Shower 30 min"),
-    "post_heater: false blocks the heat service and shows Shower 30 min in that slot");
+    && html.includes("Shower") && html.includes("L6 · 30 min"),
+    "post_heater: false blocks the heat service and shows Shower · L6 · 30 min in that slot");
   await card._action("shower_slot");
   check(JSON.stringify(calls.pop()) === JSON.stringify(["script", roles.shower_boost.split(".")[1], { level: 6, minutes: 30 }]),
     "Shower 30 min calls the package script with 30 minutes at level 6");
+  live.states[roles.shower_active].state = "on";
+  live.states[roles.shower_timer].state = "active";
+  live.states[roles.shower_timer].attributes = { ...(live.states[roles.shower_timer].attributes || {}), duration: "0:30:00", remaining: "0:12:00" };
+  card.hass = live; await card._action("shower_slot");
+  check(JSON.stringify(calls.pop()) === JSON.stringify(["script", roles.shower_cancel.split(".")[1], {}])
+    && html.includes("L6 · 12 min"),
+    "pressing an active Shower button cancels via the package cancel script and shows remaining time");
+  live.states[roles.shower_active].state = "off";
+  live.states[roles.shower_timer].state = "idle";
+  delete live.states[roles.shower_timer].attributes.remaining;
+  card.hass = live;
   card.setConfig({ view: "controller", exchanger: { post_heater: false, post_heater_slot: { minutes: 20, level: 7 } } });
   card.hass = live; await card._action("shower_slot");
   check(JSON.stringify(calls.pop()) === JSON.stringify(["script", roles.shower_boost.split(".")[1], { level: 7, minutes: 20 }]),

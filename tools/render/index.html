@@ -49,12 +49,22 @@
   if (params.get("variant") === "bypass") hass.states["binary_sensor.ventilation_summer_mode"].state = "on";
   if (params.get("variant") === "preheat") hass.states["binary_sensor.ventilation_front_heating"].state = "on";
   if (params.get("variant") === "stopped") hass.states["binary_sensor.ventilation"].state = "off";
+  if (params.get("variant") === "idle") {
+    hass.states["switch.ventilation_switch"].state = "off";
+    hass.states["sensor.ventilation_boost_remaining"].state = "0";
+    hass.states["climate.ventilation"].state = "fan_only";
+    hass.states["input_boolean.vallox_shower_boost_active"].state = "off";
+    hass.states["timer.vallox_shower_boost"].state = "idle";
+  }
   if (params.get("variant") === "active") {
     hass.states["switch.ventilation_switch"].state = "on";
     hass.states["sensor.ventilation_boost_remaining"].state = "12";
     hass.states["climate.ventilation"].state = "heat";
+    if (hass.states["climate.ventilation"].attributes) hass.states["climate.ventilation"].attributes.fan_mode = "8";
     hass.states["input_boolean.vallox_shower_boost_active"].state = "on";
     hass.states["timer.vallox_shower_boost"].state = "active";
+    const timer = hass.states["timer.vallox_shower_boost"];
+    timer.attributes = { ...(timer.attributes || {}), duration: "0:15:00", remaining: "0:12:00" };
   }
   // ?sample=500se: one user's real ValloPlus 500 SE readings (exhaust 15, outdoor 0, extract 17, supply 9 C).
   if (params.get("sample") === "500se") {

@@ -148,6 +148,45 @@ const ALARM_ROLES = ["filter_warning", "error_relay", "fault_code"];
 const SETPOINT_ROLES = ["bypass_setpoint", "preheat_setpoint", "defrost_setpoint", "defrost_hysteresis", "post_heating_target", "maximum_fan_speed",
   "motor_in_percent", "motor_out_percent"];
 const SHOWER_PRESETS = [{ minutes: 15, level: 6 }, { minutes: 15, level: 7 }, { minutes: 30, level: 6 }, { minutes: 30, level: 7 }];
+// Built-in fireplace/boost (manual §2.16): boost raises the fan to the configured
+// maximum for 45 minutes; fireplace stops the extract fan for 15 minutes.
+// Each further activation extends the timer; the Digit protocol has no off command.
+const BUILTIN_SWITCH_MINUTES = { boost: 45, fireplace: 15 };
+function boostSwitchKind(value) {
+  const s = String(value || "").toLowerCase();
+  if (/fireplace|kamin/.test(s)) return "fireplace";
+  return "boost";
+}
+function timerRemainingMinutes(state) {
+  if (!state || state.state !== "active") return null;
+  const iso = state.attributes?.finishes_at;
+  if (iso) {
+    const ms = Date.parse(iso) - Date.now();
+    if (Number.isFinite(ms)) return Math.max(0, Math.ceil(ms / 60000));
+  }
+  const m = /^(\d+):(\d+):(\d+)$/.exec(String(state.attributes?.remaining || ""));
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]) + (Number(m[3]) > 0 ? 1 : 0);
+}
+function graphicTimedLabel(name, minutesUnit, { level, minutes, remaining } = {}) {
+  const time = remaining != null ? remaining : minutes;
+  const detail = [level != null ? `L${level}` : null, time != null ? `${time} ${minutesUnit}` : null].filter(Boolean).join(" · ");
+  const aria = detail ? `${name} · ${detail}` : name;
+  return { name, detail, aria, glyph: detail ? `${name}\n${detail}` : name };
+}
+function boostPrevKey(entityId) { return "vallox-dashboard.boost-prev:" + entityId; }
+function readBoostPrevLevel(entityId) {
+  if (!entityId) return null;
+  try {
+    const v = globalThis.sessionStorage?.getItem(boostPrevKey(entityId));
+    return v && /^[1-8]$/.test(v) ? v : null;
+  } catch { return null; }
+}
+function writeBoostPrevLevel(entityId, level) {
+  if (!entityId || level == null) return;
+  try { globalThis.sessionStorage?.setItem(boostPrevKey(entityId), String(level)); } catch { /* private mode or tests */ }
+}
+
 
 function texts(hass) {
   const lang = ((hass.locale && hass.locale.language) || hass.language || "en").split("-")[0];
@@ -499,7 +538,9 @@ const GRAPHIC_TEXT = {
     next: "Next readout", increase: "Increase fan level", decrease: "Decrease fan level",
     readout: "Readout", bypass: "Bypass", filter_f7: "Outdoor filter · F7", active: "Active",
     action_error: "Action failed", core_fan: "Fan speed", defrost: "Defrost",
-    boost: "Boost", heat_action: "Heating", shower_action: "Shower", minutes: "min",
+    boost: "Boost", fireplace: "Fireplace", heat_action: "Heating", shower_action: "Shower", minutes: "min",
+    boost_stop: "The unit cannot cancel built-in boost. This sets the fan back to the previous level; the boost timer may keep running.",
+    boost_stop_unknown: "The unit cannot cancel built-in boost, and the previous fan level is unknown. Set the level with +/−, or wait for the timer.",
     recovery_label: ["Heat", "recovery"], bypass_open: "Bypass open", bypass_closed: "Bypass closed",
     post_heater_missing: "No post-heater is fitted", post_heating_water: "Post-heating (water)",
     alarm_water: "Alarm (also water heater frost protection)" },
@@ -508,7 +549,9 @@ const GRAPHIC_TEXT = {
     next: "Nächste Anzeige", increase: "Lüfterstufe erhöhen", decrease: "Lüfterstufe senken",
     readout: "Anzeige", bypass: "Bypass", filter_f7: "Außenfilter · F7", active: "Aktiv",
     action_error: "Aktion fehlgeschlagen", core_fan: "Lüfterleistung", defrost: "Abtauung",
-    boost: "Boost", heat_action: "Heizen", shower_action: "Duschen", minutes: "Min",
+    boost: "Boost", fireplace: "Kamin", heat_action: "Heizen", shower_action: "Duschen", minutes: "Min",
+    boost_stop: "Das Gerät kann den eingebauten Boost nicht abbrechen. Die Lüfterstufe wird auf den vorherigen Wert zurückgesetzt; der Boost-Timer kann weiterlaufen.",
+    boost_stop_unknown: "Das Gerät kann den eingebauten Boost nicht abbrechen, und die vorherige Lüfterstufe ist unbekannt. Stufe mit +/− setzen oder auf den Timer warten.",
     recovery_label: ["Wärmerück-", "gewinnung"], bypass_open: "Bypass offen", bypass_closed: "Bypass geschlossen",
     post_heater_missing: "Kein Nachheizregister eingebaut", post_heating_water: "Nachheizung (Wasser)",
     alarm_water: "Alarm (auch Frostschutz Wasserregister)" },
@@ -573,8 +616,14 @@ function graphicModel(hass, config = {}, readout = 0) {
   const reduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const heatingSlot = graphicHeatingSlot(config, e, hass);
   const setup = resolveSetup(config);
+  const switchKind = boostSwitchKind(value("switch_type"));
+  const boostMinutes = BUILTIN_SWITCH_MINUTES[switchKind] ?? BUILTIN_SWITCH_MINUTES.boost;
+  const boostLevel = switchKind === "fireplace" ? null : max;
+  const boostRemaining = boost && number("boost_remaining") != null && number("boost_remaining") > 0
+    ? Math.round(number("boost_remaining")) : null;
+  const showerRemaining = timerRemainingMinutes(state("shower_timer"));
   return { unit, e, t, g, config, setup, waterHeater: setup.heaters.post === "water" && setup.exchanger.post_heater, value, number, on, flag, anyFlag, formatted, max, modes, level, power, alarm, efficiency,
-    readouts, selected, preset, heatingSlot, boost, hass, animation,
+    readouts, selected, preset, heatingSlot, boost, switchKind, boostMinutes, boostLevel, boostRemaining, showerRemaining, hass, animation,
     animate: animation === "on" || (animation === "auto" && !reduceMotion),
     heating: value("climate") === "heat",
     shower: on("shower_active") || value("shower_timer") === "active",
@@ -601,6 +650,8 @@ const GRAPHIC_CSS = `
   .duct { fill:var(--surface); stroke:var(--line); stroke-width:2; }
   .body,.button { fill:var(--surface); stroke:var(--line); stroke-width:2; }
   .button.on { fill:var(--active); fill-opacity:.28; stroke:var(--active); }
+  .action-name { font-size:17px; font-weight:600; }
+  .action-detail { font-size:15px; }
   .strip { fill:var(--line); opacity:.35; } .lcd { fill:var(--line); fill-opacity:.22; stroke:var(--line); }
   .big { font-size:64px; font-weight:600; letter-spacing:-3px; }
   .title { font-size:24px; font-weight:600; } .value { font-size:28px; font-weight:600; }
@@ -674,7 +725,8 @@ function graphicButton(x, y, w, h, label, action, disabled = false, glyph = labe
     ${title ? `<title>${escapeGraphic(title)}</title>` : ""}<rect class="button${pressed ? " on" : ""}" x="${x}" y="${y}" width="${w}" height="${h}" rx="12"/>
     ${["increase", "decrease"].includes(action)
       ? `<path class="control-symbol" d="M${x + w / 2 - 16} ${y + h / 2}h32${action === "increase" ? `M${x + w / 2} ${y + h / 2 - 16}v32` : ""}"/>`
-      : svgText(x + w / 2, y + h / 2 + 7, glyph, "", "middle")}</g>`;
+      : String(glyph).split("\n").map((line, i, lines) => svgText(x + w / 2,
+        y + h / 2 + (lines.length === 1 ? 7 : (i ? 12 : -8)), line, lines.length === 1 ? "action-name" : (i ? "action-detail" : "action-name"), "middle")).join("")}</g>`;
 }
 function graphicSvg(title, content, duration, height = 500) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 ${height}" role="group"
@@ -696,18 +748,33 @@ function renderControllerSvg(m) {
     [e.humidity || e.humidity_2, t.humidity, m.number("humidity") !== null || m.number("humidity_2") !== null ? true : null],
   ].filter(([present]) => present);
   const actions = [];
-  if (e.boost_switch) actions.push([m.boost ? `${g.boost} ${e.boost_remaining && m.config.show?.boost_remaining !== false ? m.formatted("boost_remaining", ` ${g.minutes}`) : g.active}` : g.boost, "boost",
-    m.boost || !graphicAvailable(m.hass?.states[e.boost_switch]), m.boost]);
+  if (e.boost_switch) {
+    const cap = graphicTimedLabel(m.switchKind === "fireplace" ? g.fireplace : g.boost, g.minutes, {
+      level: m.boostLevel, minutes: m.boostMinutes,
+      remaining: m.boost && m.config.show?.boost_remaining !== false ? m.boostRemaining : null,
+    });
+    const title = m.boost ? ( /* previous level is resolved on click */ g.boost_stop) : cap.aria;
+    actions.push([cap.aria, "boost", !graphicAvailable(m.hass?.states[e.boost_switch]), m.boost, title, cap.glyph]);
+  }
   const heatingSlot = m.heatingSlot;
   if (heatingSlot?.type === "heat" && m.canHeat) {
-    actions.push([g.heat_action, "heat", false, m.heating, ""]);
+    actions.push([g.heat_action, "heat", false, m.heating, "", g.heat_action]);
   } else if (heatingSlot?.type === "shower") {
     const p = heatingSlot.preset;
-    actions.push([`${g.shower_action} ${p.minutes} ${g.minutes}`, "shower_slot",
-      !graphicAvailable(m.hass.states[e.shower_boost]), m.shower, ""]);
+    const cap = graphicTimedLabel(g.shower_action, g.minutes, {
+      level: p.level, minutes: p.minutes, remaining: m.shower ? m.showerRemaining : null,
+    });
+    actions.push([cap.aria, "shower_slot",
+      !graphicAvailable(m.hass.states[e.shower_boost]) && !(m.shower && e.shower_cancel), m.shower, cap.aria, cap.glyph]);
   }
-  if (e.shower_boost && m.preset && m.config.show?.shower_boost !== false) actions.push([g.shower_action, "shower",
-    !graphicAvailable(m.hass.states[e.shower_boost]), m.shower]);
+  if (e.shower_boost && m.preset && m.config.show?.shower_boost !== false) {
+    const p = m.preset;
+    const cap = graphicTimedLabel(g.shower_action, g.minutes, {
+      level: p.level, minutes: p.minutes, remaining: m.shower ? m.showerRemaining : null,
+    });
+    actions.push([cap.aria, "shower",
+      !graphicAvailable(m.hass.states[e.shower_boost]) && !(m.shower && e.shower_cancel), m.shower, cap.aria, cap.glyph]);
+  }
   const displayY = 106 + Math.ceil(leds.length / 3) * 34;
   const actionsY = displayY + 180 + 16;
   // A unit without boost, heating or shower control has no button row: no empty strip under the display.
@@ -731,8 +798,8 @@ function renderControllerSvg(m) {
   if (m.canFan) content += graphicButton(72, 210, 76, 66, g.decrease, "decrease", !m.modes.some((v) => Number(v) < m.level), "−")
     + graphicButton(452, 210, 76, 66, g.increase, "increase", !m.modes.some((v) => Number(v) > m.level), "+");
   content += '</g>';
-  content += '<g class="actions">' + actions.map(([label, action, disabled, pressed, title]) =>
-    graphicButton(48 + actions.findIndex((item) => item[1] === action) * 172, actionsY, 160, 82, label, action, disabled, label, pressed, title)).join("") + '</g>';
+  content += '<g class="actions">' + actions.map(([label, action, disabled, pressed, title, glyph]) =>
+    graphicButton(48 + actions.findIndex((item) => item[1] === action) * 172, actionsY, 160, 82, label, action, disabled, glyph ?? label, pressed, title)).join("") + '</g>';
   return graphicSvg(g.controller, content, m.duration, height);
 }
 
@@ -876,7 +943,7 @@ function renderExchangerSvg(m) {
     + svgText(bypass ? 300 : 456,608,m.value("summer_mode") === null ? g.bypass + " —" : bypass ? g.bypass_open : g.bypass_closed,"muted","middle");
   if (m.config.show_status !== false) {
     if (e.climate || e.fan_speed || e.fan) content += '<g aria-label="' + escapeGraphic(t.fan_speed) + '">' + svgText(32,655,(e.climate ? (m.level ?? "—")+" / "+m.max : m.fanPercentage ?? m.formatted("fan_speed"," %")),"muted") + '</g>';
-    if (m.boost && m.config.show?.boost_remaining !== false) content += svgText(568,655,g.boost+' · '+(e.boost_remaining ? m.formatted("boost_remaining",' '+t.minutes) : g.active),"muted","end");
+    if (m.boost && m.config.show?.boost_remaining !== false) content += svgText(568,655,graphicTimedLabel(m.switchKind === "fireplace" ? g.fireplace : g.boost, t.minutes, { level: m.boostLevel, minutes: m.boostMinutes, remaining: m.boostRemaining }).aria,"muted","end");
   }
   if (m.alarm && m.config.show?.alarms !== false) content += '<circle class="warning" cx="546" cy="218" r="7"><title>' + escapeGraphic(g.alarm) + '</title></circle>';
   return graphicSvg(g.exchanger, content, m.duration, m.config.show_status !== false ? 676 : 650);
@@ -961,19 +1028,36 @@ class ValloxGraphicCard extends HTMLElement {
       const mode = action === "increase" ? candidates[0] : candidates[candidates.length - 1];
       if (mode) call = ["climate", "set_fan_mode", { entity_id: e.climate, fan_mode: mode }];
     }
-    if (action === "boost" && e.boost_switch && !m.boost && graphicAvailable(this._hass.states[e.boost_switch])) {
-      call = ["switch", "turn_on", { entity_id: e.boost_switch }];
+    if (action === "boost" && e.boost_switch && graphicAvailable(this._hass.states[e.boost_switch])) {
+      if (!m.boost) {
+        if (m.level != null) {
+          this._boostPrevLevel = String(m.level);
+          writeBoostPrevLevel(e.boost_switch, this._boostPrevLevel);
+        }
+        call = ["switch", "turn_on", { entity_id: e.boost_switch }];
+      } else {
+        const prev = this._boostPrevLevel || readBoostPrevLevel(e.boost_switch);
+        if (m.canFan && prev && m.modes.includes(String(prev))) {
+          call = ["climate", "set_fan_mode", { entity_id: e.climate, fan_mode: String(prev) }];
+        }
+      }
     }
     if (action === "heat" && m.canHeat && effectiveExchanger(m.config).post_heater) call = ["climate", "set_hvac_mode",
       { entity_id: e.climate, hvac_mode: m.value("climate") === "heat" ? "fan_only" : "heat" }];
-    if (action === "shower" && e.shower_boost && m.preset && m.config.show?.shower_boost !== false
-        && graphicAvailable(this._hass.states[e.shower_boost])) {
-      call = ["script", e.shower_boost.split(".")[1], { level: m.preset.level, minutes: m.preset.minutes }];
+    const showerCancel = e.shower_cancel && graphicAvailable(this._hass.states[e.shower_cancel])
+      ? ["script", e.shower_cancel.split(".")[1], {}] : null;
+    if (action === "shower" && e.shower_boost && m.preset && m.config.show?.shower_boost !== false) {
+      if (m.shower && showerCancel) call = showerCancel;
+      else if (graphicAvailable(this._hass.states[e.shower_boost])) {
+        call = ["script", e.shower_boost.split(".")[1], { level: m.preset.level, minutes: m.preset.minutes }];
+      }
     }
-    if (action === "shower_slot" && e.shower_boost && m.heatingSlot?.type === "shower"
-        && graphicAvailable(this._hass.states[e.shower_boost])) {
-      const p = m.heatingSlot.preset;
-      call = ["script", e.shower_boost.split(".")[1], { level: p.level, minutes: p.minutes }];
+    if (action === "shower_slot" && e.shower_boost && m.heatingSlot?.type === "shower") {
+      if (m.shower && showerCancel) call = showerCancel;
+      else if (graphicAvailable(this._hass.states[e.shower_boost])) {
+        const p = m.heatingSlot.preset;
+        call = ["script", e.shower_boost.split(".")[1], { level: p.level, minutes: p.minutes }];
+      }
     }
     if (call) {
       try { await this._hass.callService(...call); this._error = false; }
@@ -1633,5 +1717,6 @@ for (const [strategyType, description] of [["dashboard", "Graphic wall controlle
 }
 window.valloxDashboard = { version: VALLOX_DASHBOARD_VERSION, buildSection, buildView, findUnits, SECTIONS,
   graphicModel, renderControllerSvg, renderExchangerSvg, graphicExchangerOptions, graphicHeatingSlot,
+  graphicTimedLabel, boostSwitchKind, timerRemainingMinutes, BUILTIN_SWITCH_MINUTES,
   resolveSetup, effectiveExchanger, detectBackends, wizardView, wizardSet, wizardSetEntity, wizardSchema, valloxCardForm,
   MODEL_PRESETS, BACKENDS, POST_HEATERS, WIZARD_TEXT, toYaml };
