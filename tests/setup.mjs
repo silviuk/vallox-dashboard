@@ -122,6 +122,12 @@ export async function testSetup({ api, defined, check, window }) {
   check(api.detectBackends(noDiag)[0].units[0].missingDiagnostics === true && api.detectBackends(mqtt)[0].units[0].missingDiagnostics === false,
     "detection flags valloxesp units whose diagnostic entities are disabled");
 
+  const dup = clone(mqtt), dupDevice = Object.values(mqtt.entities).find((x) => x.platform === "vallox2mqtt").device_id;
+  dup.states["sensor.something_else"] = { entity_id: "sensor.something_else", state: "1", attributes: {} };
+  dup.entities["sensor.something_else"] = { entity_id: "sensor.something_else", platform: "template", device_id: dupDevice };
+  dup.devices[dupDevice] = { ...dup.devices[dupDevice], name: "Vallox RS485 Ventilation" };
+  check(api.detectBackends(dup).every((d) => d.id !== "device"), "a Vallox device already covered by a supported integration is not offered again as 'other'");
+
   // Any other integration: pick the device; best-effort names; manual overrides still apply.
   const esp = { entities: {}, states: {}, devices: { esp1: { name: "Vallox ESPHome", manufacturer: "esphome", model: "vallox-rs485" } }, locale: { language: "en" } };
   const add = (id, platform, state, attributes = {}) => { esp.states[id] = { entity_id: id, state, attributes }; esp.entities[id] = { entity_id: id, platform, device_id: "esp1" }; };

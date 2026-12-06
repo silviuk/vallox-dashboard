@@ -1190,7 +1190,7 @@ const WIZARD_TEXT = {
       "Check the result. These settings are saved in the dashboard configuration.",
     ],
     back: "Back", next: "Next", detected: "Detected", nothing_detected: "No Vallox integration was found. Choose Manual and map entities in the Entities step.",
-    units: "unit(s)", roles: "values mapped", hint_diagnostics: "Defrost, alarm and setpoint entities are disabled by default in vallox2mqtt. Enable them under Settings, Devices, Entities (show disabled) to see Defrost and Alarm.",
+    units: "unit(s)", roles: "Values mapped", entities_total: "entities", hint_diagnostics: "Defrost, alarm and setpoint entities are disabled by default in vallox2mqtt. Enable them under Settings, Devices, Entities (show disabled) to see Defrost and Alarm.",
     hint_none: "No hints.", resolved: "Resolved settings", from_model: "from model", yours: "your choice", default: "default",
     yaml: "Configuration (YAML)", variant_new: "valloxesp 2.x (number entities)", variant_old: "valloxesp 1.x or fork",
     labels: { backend: "Integration", device_id: "Vallox device", name: "Unit name", model: "Model", model_name: "Model label (optional)",
@@ -1223,7 +1223,7 @@ const WIZARD_TEXT = {
       "Prüfe das Ergebnis. Die Einstellungen werden in der Dashboard-Konfiguration gespeichert.",
     ],
     back: "Zurück", next: "Weiter", detected: "Erkannt", nothing_detected: "Keine Vallox-Integration gefunden. Wähle Manuell und ordne die Entitäten im Schritt Entitäten zu.",
-    units: "Gerät(e)", roles: "Werte zugeordnet", hint_diagnostics: "Abtau-, Alarm- und Sollwert-Entitäten sind bei vallox2mqtt standardmäßig deaktiviert. Aktiviere sie unter Einstellungen, Geräte, Entitäten (Deaktivierte anzeigen), um Abtauung und Alarm zu sehen.",
+    units: "Gerät(e)", roles: "Werte zugeordnet", entities_total: "Entitäten", hint_diagnostics: "Abtau-, Alarm- und Sollwert-Entitäten sind bei vallox2mqtt standardmäßig deaktiviert. Aktiviere sie unter Einstellungen, Geräte, Entitäten (Deaktivierte anzeigen), um Abtauung und Alarm zu sehen.",
     hint_none: "Keine Hinweise.", resolved: "Ermittelte Einstellungen", from_model: "vom Modell", yours: "deine Wahl", default: "Standard",
     yaml: "Konfiguration (YAML)", variant_new: "valloxesp 2.x (Number-Entitäten)", variant_old: "valloxesp 1.x oder Fork",
     labels: { backend: "Integration", device_id: "Vallox-Gerät", name: "Gerätename", model: "Modell", model_name: "Modellbezeichnung (optional)",
@@ -1273,14 +1273,17 @@ function detectBackends(hass) {
     const units = findUnits(hass, platform).map(unitSummary);
     if (units.length) out.push({ id: platform, units });
   }
-  const others = new Map();
+  // Devices of other integrations that look like a Vallox. Devices the two supported integrations already
+  // cover are not repeated, and a device with no recognisable entity is left to manual mapping.
+  const covered = new Set(out.flatMap((d) => d.units.map((u) => u.deviceId)));
+  const others = new Set();
   for (const ent of Object.values(hass.entities || {})) {
-    if (!ent.device_id || PLATFORMS.includes(ent.platform) || !hass.states[ent.entity_id]) continue;
+    if (!ent.device_id || covered.has(ent.device_id) || PLATFORMS.includes(ent.platform) || !hass.states[ent.entity_id]) continue;
     const d = (hass.devices || {})[ent.device_id];
     if (!d || !/vallox|helios/i.test([d.manufacturer, d.model, d.name_by_user, d.name].filter(Boolean).join(" "))) continue;
-    others.set(ent.device_id, true);
+    others.add(ent.device_id);
   }
-  const units = [...others.keys()].flatMap((id) => findUnits(hass, "device", id).map(unitSummary));
+  const units = [...others].flatMap((id) => findUnits(hass, "device", id).map(unitSummary)).filter((u) => u.roles > 0);
   if (units.length) out.push({ id: "device", units });
   return out;
 }
@@ -1495,7 +1498,7 @@ class ValloxDashboardEditor extends HTMLElement {
       for (const d of view.detection) for (const u of d.units) {
         const variant = u.variant ? ` · ${u.variant === "new" ? W.variant_new : W.variant_old}` : "";
         item([text(`${W.detected}: `, "muted"), text(`${d.id}${variant}`, "b"), document.createElement("br"),
-          text(`${u.name} · ${u.roles} ${W.roles} · ${u.entities} entities`, "muted")]);
+          text(`${u.name} · ${W.roles}: ${u.roles} · ${W.entities_total}: ${u.entities}`, "muted")]);
       }
       if (hint) item([text(W.hint_diagnostics, "muted")]);
     } else if (this._step === 4) {
