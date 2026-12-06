@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Controller **Boost** and **Shower** buttons show the name, target level and duration (for example `Boost · L8 · 45 min` and `Shower · L6 · 30 min`). While a boost is running they show the remaining time when the unit or package timer provides it. Pressing an active Shower button stops it with `script.vallox_shower_boost_cancel`. Pressing an active Boost button cannot clear the unit's built-in timer — the Digit protocol and vallox2mqtt can only start or extend it — so the dashboard falls back to restoring the previous fan level. After a reload the previous level may be unknown; use +/− or wait for the timer.
+- Remove leftover `verify_1.2.5` / `1.2.6` / `1.2.7` screenshot folders and ignore them so they do not return. Compact the README and regenerate the official graphic screenshots.
+
 ## 1.3.0
 
 - **Setup wizard.** The strategies now register with Home Assistant 2026.5+ (dashboards) and 2026.11+ (sections) and open a five-step wizard (integration, unit name and model, heaters, entities, review) before a dashboard is created; the graphic card gets a form editor. It writes the new optional keys `backend`, `model`, `model_name` and `heaters` (`pre`, `post`). Existing configurations are unchanged.
