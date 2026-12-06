@@ -10,7 +10,7 @@ A Lovelace UI for **Vallox ventilation units**. Current release: **1.3.1**.
 |---|---|
 | ![Graphic ventilation dashboard, light](images/graphic-animated-light.gif) | ![Graphic ventilation dashboard, dark phone](images/graphic-animated-mobile-dark.gif) |
 
-*Wall controller and animated ValloPlus heat exchanger. Sample: fan level 3, built-in Boost running (`Boost · L8 · 12 min`). English and German; light and dark follow the Home Assistant theme.*
+*Wall controller and animated ValloPlus heat exchanger. Sample: stored fan level 3, built-in Boost running — the display reads `8 (Boost)` / `8 (Stoßlüftung)`, and the button shows `Boost · L8 · 12 min`. English and German; light and dark follow the Home Assistant theme.*
 
 It ships as section, view and dashboard strategies (`custom:vallox-ventilation`) plus `custom:vallox-graphic-card`. Entities are discovered automatically. The recommended style is `style: graphic`; `style: tiles` keeps a classic built-in-card overview.
 
@@ -91,7 +91,7 @@ Still images of the same sample: [light](images/graphic-light.png) · [dark](ima
 ## Graphic controls
 
 - **+/−** change the climate fan mode (vallox2mqtt levels 1–8, clamped to `maximum_fan_speed`).
-- **Boost** shows `Boost · L{max} · 45 min` (manual §2.16 Stoßlüftung: 45 minutes at the configured maximum). If `switch_type` is fireplace / Kamin, the label is `Fireplace · 15 min` instead. While the built-in boost is running, the remaining time replaces the duration when `boost_remaining` exists. A first press turns the switch on. A second press **cannot cancel the unit timer**: both the Digit protocol (`71H` activate-only, `79H` remaining is read-only) and vallox2mqtt (`activate_switch: true` only; `turn_off` is a no-op) refuse an off command, and another activation would only extend the timer. The dashboard instead restores the fan level that was in use before Boost was pressed. After a reload that level may be unknown; use +/− or wait for the timer. A firmware change would be needed for a true cancel.
+- **Boost** shows `Boost · L{max} · 45 min` (manual §2.16 Stoßlüftung: 45 minutes at the configured maximum). If `switch_type` is fireplace / Kamin, the label is `Fireplace · 15 min` instead. While the built-in boost is running, the remaining time replaces the duration when `boost_remaining` exists, and the fan display shows `8 (Boost)` / `8 (Stoßlüftung)` (the configured maximum) instead of the stored `fan_mode`; fireplace shows `Fireplace` / `Kamin`. A press opens a confirmation dialog first (Home Assistant's native dialog, or a matching fallback). Start explains that the unit can't cancel Boost; stop explains that only the previous fan level is restored and the unit timer may keep running. Escape or Cancel leaves the unit unchanged. A first confirmed press turns the switch on. A second confirmed press **cannot cancel the unit timer**: both the Digit protocol (`71H` activate-only, `79H` remaining is read-only) and vallox2mqtt (`activate_switch: true` only; `turn_off` is a no-op) refuse an off command, and another activation would only extend the timer. The dashboard instead restores the fan level that was in use before Boost was pressed. After a reload that level may be unknown; use +/− or wait for the timer. A firmware change would be needed for a true cancel.
 - **Heating** toggles `climate` between `heat` and `fan_only` when a post-heater is configured. With no post-heater this slot becomes the Shower shortcut (default 30 min at level 6), or is hidden.
 - **Shower** buttons show `Shower · L{level} · {minutes} min`. A press starts `script.vallox_shower_boost`. Pressing an **active** Shower button stops it with `script.vallox_shower_boost_cancel` and shows remaining time from the package timer when available.
 - **Defrost** sits next to Pre-heating as a light-blue LED (never red): heat-exchanger defrost is a protection mode, not a fault. The fault-code readout is red only when the code is greater than 0.
@@ -117,7 +117,7 @@ On a typical vallox2mqtt Digit SE / ValloPlus SE bus:
 - No power-off write path from the climate entity.
 - No measured airflow or electrical power, and no bypass flap position (summer mode is the proxy).
 - Heat-exchanger defrost is a protection mode, not a fault.
-- Built-in boost can be started from HA but not cancelled on the unit; the graphic only restores the previous fan level.
+- Built-in boost can be started from HA but not cancelled on the unit; the graphic only restores the previous fan level, after a confirmation dialog.
 - No unit CO₂ or humidity on the bus unless you map external sensors.
 - The heat-recovery estimate is a trend, not a lab value.
 - Core Vallox keeps profile/percentage tiles; the graphic hides +/− when there are no discrete 1–8 levels.

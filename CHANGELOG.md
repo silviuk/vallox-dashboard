@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- While the built-in Boost is running, the controller and exchanger fan display show the boost level with a marker (`8 (Boost)` / `8 (Stoßlüftung)`), using the configured maximum fan speed rather than the stored `fan_mode`. A fireplace switch shows `Fireplace` / `Kamin` instead.
+- The Boost button (not Shower) asks for confirmation before starting or stopping. The start dialog explains that the unit can't cancel Boost; the stop dialog explains that only the previous fan level is restored and the unit timer may keep running. English and German strings; Escape or Cancel does nothing. In Home Assistant the dialog uses `cardHelpers.showConfirmationDialog`; offline previews use a matching `<dialog>`.
+
 ## 1.3.1
 
 - Controller **Boost** and **Shower** buttons show the name, target level and duration (for example `Boost · L8 · 45 min` and `Shower · L6 · 30 min`). While a boost is running they show the remaining time when the unit or package timer provides it. Pressing an active Shower button stops it with `script.vallox_shower_boost_cancel`. Pressing an active Boost button cannot clear the unit's built-in timer — the Digit protocol and vallox2mqtt can only start or extend it — so the dashboard falls back to restoring the previous fan level. After a reload the previous level may be unknown; use +/− or wait for the timer.
