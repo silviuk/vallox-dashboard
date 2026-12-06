@@ -126,12 +126,47 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   check((controller.match(/<text[^>]*>L8 · 12 min<\/text>/g) || []).length === 1
     && controller.includes('aria-label="Boost · L8 · 12 min"')
     && controller.includes(">Boost</text>")
-    && !controller.includes("Built-in boost time left"), "controller shows Boost · L8 · remaining, without footer");
+    && controller.includes('data-fan-display="8 (Boost)"')
+    && controller.includes("(Boost)")
+    && !controller.includes("3 / 8")
+    && !controller.includes("Built-in boost time left"), "controller shows Boost · L8 · remaining and 8 (Boost) instead of stored 3 / 8");
+  const deBoost = clone(); deBoost.locale = { language: "de" }; deBoost.states[roles.boost_remaining].state = "12";
+  check(render("controller", deBoost).includes('data-fan-display="8 (Stoßlüftung)"')
+    && render("controller", deBoost).includes("(Stoßlüftung)"),
+    "German controller shows 8 (Stoßlüftung) while boost is active");
+  const fireplaceBoost = clone();
+  fireplaceBoost.states[roles.boost_remaining].state = "10";
+  fireplaceBoost.states[roles.switch_type].state = "fireplace";
+  check(render("controller", fireplaceBoost).includes('data-fan-display="Fireplace"')
+    && !render("controller", fireplaceBoost).includes("8 (Boost)")
+    && !render("controller", fireplaceBoost).includes("3 / 8"),
+    "fireplace switch type shows Fireplace on the fan display, not a boost level");
+  const fireplaceDe = clone(); fireplaceDe.locale = { language: "de" };
+  fireplaceDe.states[roles.boost_remaining].state = "10";
+  fireplaceDe.states[roles.switch_type].state = "kamin";
+  check(render("controller", fireplaceDe).includes('data-fan-display="Kamin"'),
+    "German fireplace switch type shows Kamin on the fan display");
   check(render("exchanger", activeBoost).includes("Boost · L8 · 12 min")
+    && render("exchanger", activeBoost).includes('data-fan-display="8 (Boost)"')
     && render("exchanger", activeBoost).includes('aria-label="Fan speed"')
     && !render("exchanger", activeBoost, { show_status: false }).includes("Boost · L8 · 12 min")
     && !render("exchanger", activeBoost, { show_status: false }).includes('aria-label="Fan speed"'),
     "standalone status defaults on; show_status hides fan and boost badges");
+  const startCopy = api.boostConfirmCopy(model(clone()), { starting: true });
+  check(startCopy.title === "Start Boost?" && startCopy.confirmText === "Start" && startCopy.dismissText === "Cancel"
+    && startCopy.text === "Fans go to level 8 for 45 minutes. The unit can't cancel Boost; stopping later only restores the previous fan level.",
+    "start-boost confirmation copy");
+  const stopCopy = api.boostConfirmCopy(model(activeBoost), { starting: false, prevLevel: "3" });
+  check(stopCopy.title === "Stop Boost?" && stopCopy.confirmText === "Stop"
+    && stopCopy.text === "This sets the fan back to level 3; the unit's own boost timer may keep running.",
+    "stop-boost confirmation copy names the previous level");
+  const startDe = api.boostConfirmCopy(model(deBoost), { starting: true });
+  check(startDe.title === "Boost starten?" && startDe.confirmText === "Starten" && startDe.dismissText === "Abbrechen"
+    && startDe.text.includes("Stufe 8") && startDe.text.includes("45 Minuten"),
+    "German start-boost confirmation copy");
+  const fireStart = api.boostConfirmCopy(model(fireplaceBoost), { starting: true });
+  check(fireStart.title === "Start Fireplace?" && fireStart.text.includes("15 minutes") && !fireStart.text.includes("level 8"),
+    "fireplace start confirmation does not claim a boost fan level");
   const crossing = render("exchanger");
   const paths = [...crossing.matchAll(/data-cell-stream="([^"]+)"[^>]*d="([^"]+)"/g)];
   check(paths.length === 2 && crossing.includes('d="M350 330L250 498"') && crossing.includes('d="M250 330L350 498"'), "two streams cross opposite faces of the tall cell");
@@ -548,21 +583,39 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   live.states[roles.maximum_fan_speed].state = "8";
   live.states[roles.climate].attributes.fan_modes = ["1", "2", "3", "4", "5", "6", "7", "8"];
   live.states[roles.climate].attributes.fan_mode = "3"; card.hass = live;
-  await card._action("boost");
-  check(JSON.stringify(calls.pop()) === JSON.stringify(["switch", "turn_on", { entity_id: roles.boost_switch }]), "idle boost turns the switch on and remembers the fan level");
+  let confirmAnswer = true, lastDialog = null;
+  context.window.cardHelpers = { showConfirmationDialog: async (_el, params) => { lastDialog = params; return confirmAnswer; } };
+  confirmAnswer = false; lastDialog = null; await card._action("boost");
+  check(calls.length === 0 && lastDialog?.title === "Start Boost?"
+    && lastDialog.text.includes("level 8") && lastDialog.text.includes("45 minutes")
+    && lastDialog.confirmText === "Start" && lastDialog.dismissText === "Cancel",
+    "cancelling Start Boost shows the start dialog and does not turn the switch on");
+  confirmAnswer = true; await card._action("boost");
+  check(JSON.stringify(calls.pop()) === JSON.stringify(["switch", "turn_on", { entity_id: roles.boost_switch }])
+    && lastDialog?.title === "Start Boost?", "idle boost turns the switch on after confirmation and remembers the fan level");
   live.states[roles.boost_switch].state = "on";
   live.states[roles.boost_remaining].state = "12";
-  live.states[roles.climate].attributes.fan_mode = "8";
-  card.hass = live; await card._action("boost");
+  live.states[roles.climate].attributes.fan_mode = "3";
+  card.hass = live;
+  check(html.includes('data-fan-display="8 (Boost)"') && !html.includes("3 / 8"),
+    "active boost LCD shows 8 (Boost) while the stored fan_mode stays 3");
+  confirmAnswer = false; lastDialog = null; await card._action("boost");
+  check(calls.length === 0 && lastDialog?.title === "Stop Boost?"
+    && lastDialog.text === "This sets the fan back to level 3; the unit's own boost timer may keep running."
+    && lastDialog.confirmText === "Stop",
+    "cancelling Stop Boost shows the stop dialog and does not change the fan");
+  confirmAnswer = true; await card._action("boost");
   check(JSON.stringify(calls.pop()) === JSON.stringify(["climate", "set_fan_mode", { entity_id: roles.climate, fan_mode: "3" }])
     && html.includes("L8 · 12 min") && html.includes("aria-disabled=\"false\"")
     && html.includes("aria-pressed=\"true\"") && html.includes('class="button on"')
-    && html.includes("cannot cancel built-in boost"),
-    "active boost stays enabled, shows remaining time, and a second press restores the previous fan level");
+    && html.includes("cannot cancel built-in boost") && lastDialog?.title === "Stop Boost?",
+    "active boost stays enabled, shows remaining time, and a confirmed second press restores the previous fan level");
   // No remembered level (as after a reload): do not guess a fan speed or re-activate.
-  card._boostPrevLevel = null; calls.length = 0;
+  card._boostPrevLevel = null; calls.length = 0; lastDialog = null;
   await card._action("boost");
-  check(calls.length === 0, "active boost without a remembered level does not call a service");
+  check(calls.length === 0 && lastDialog?.title === "Stop Boost?"
+    && lastDialog.text.includes("previous fan level is unknown") && lastDialog.confirmText === "OK",
+    "active boost without a remembered level still confirms, then does not call a service");
   live.states[roles.boost_switch].state = "off";
   live.states[roles.boost_remaining].state = "0";
   live.states[roles.climate].attributes.fan_mode = "3";
@@ -601,8 +654,10 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   card.setConfig({ view: "controller" }); card.hass = live;
   live.states[roles.climate].attributes.hvac_modes = ["fan_only"]; card.hass = live; await card._action("heat");
   check(calls.length === 0, "unsupported heat mode cannot be called");
+  lastDialog = null;
   await card._action("shower");
-  check(JSON.stringify(calls.pop()) === JSON.stringify(["script", roles.shower_boost.split(".")[1], { level: 6, minutes: 15 }]), "shower calls first preset");
+  check(JSON.stringify(calls.pop()) === JSON.stringify(["script", roles.shower_boost.split(".")[1], { level: 6, minutes: 15 }])
+    && lastDialog === null, "shower calls first preset with no confirmation dialog");
   activate("increase", false, true); await card._action("power");
   check(calls.length === 0, "disabled controls and power LED never call services");
   live.states[roles.climate].state = "unavailable"; card.hass = live; await card._action("increase");

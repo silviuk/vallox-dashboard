@@ -186,6 +186,146 @@ function writeBoostPrevLevel(entityId, level) {
   if (!entityId || level == null) return;
   try { globalThis.sessionStorage?.setItem(boostPrevKey(entityId), String(level)); } catch { /* private mode or tests */ }
 }
+function formatGraphicTemplate(text, vars = {}) {
+  return String(text).replace(/\{(\w+)\}/g, (_, key) => (vars[key] == null ? "" : String(vars[key])));
+}
+// Fan-level label on the controller LCD and exchanger badge. While the built-in
+// boost is running the unit raises fans without changing the stored fan_mode, so
+// the display uses the configured maximum plus a Boost / Stoßlüftung marker.
+// Fireplace has no boost level: it only shows the Fireplace / Kamin name.
+function graphicFanLevelDisplay(m) {
+  if (m.boost) {
+    if (m.switchKind === "fireplace") {
+      return { text: m.g.fireplace, value: null, marker: m.g.fireplace };
+    }
+    const value = m.boostLevel ?? m.max;
+    const marker = m.g.boost_marker;
+    return { text: `${value} (${marker})`, value, marker };
+  }
+  if (m.e.climate) {
+    const text = `${m.level ?? "—"} / ${m.max}`;
+    return { text, value: m.level, marker: null };
+  }
+  const text = m.fanPercentage ?? m.formatted("fan_speed", " %");
+  return { text, value: null, marker: null };
+}
+function graphicFanLevelMarkup(m, x, y, cls, anchor) {
+  const fan = graphicFanLevelDisplay(m);
+  const wrap = (inner) => `<g data-fan-display="${escapeGraphic(fan.text)}" aria-label="${escapeGraphic(fan.text)}">${inner}</g>`;
+  if (cls === "big" && fan.marker && fan.value != null) {
+    return wrap(svgText(x, y - 17, String(fan.value), "big", anchor)
+      + svgText(x, y + 25, `(${fan.marker})`, "boost-marker", anchor));
+  }
+  if (fan.marker) {
+    return wrap(svgText(x, y, fan.text, cls === "big" ? "big named" : cls, anchor));
+  }
+  // Idle markup stays byte-identical to 1.3.1 (and the 1.2.8 exchanger drawing).
+  return svgText(x, y, fan.text, cls, anchor);
+}
+function boostConfirmCopy(m, { starting, prevLevel } = {}) {
+  const g = m.g;
+  const kind = m.switchKind === "fireplace" ? "fireplace" : "boost";
+  const vars = { name: kind === "fireplace" ? g.fireplace : g.boost, level: m.boostLevel ?? m.max, minutes: m.boostMinutes, previous: prevLevel ?? "" };
+  if (starting) {
+    return { title: formatGraphicTemplate(g[`${kind}_start_title`], vars), text: formatGraphicTemplate(g[`${kind}_start_text`], vars),
+      confirmText: g[`${kind}_start_confirm`], dismissText: g.cancel };
+  }
+  const unknown = prevLevel == null || prevLevel === "";
+  return { title: formatGraphicTemplate(g[`${kind}_stop_title`], vars),
+    text: formatGraphicTemplate(unknown ? g[`${kind}_stop_unknown_text`] : g[`${kind}_stop_text`], vars),
+    confirmText: unknown ? g.ok : g[`${kind}_stop_confirm`], dismissText: g.cancel, unknown };
+}
+async function showBoostConfirmDialog(host, copy) {
+  const params = { title: copy.title, text: copy.text, confirmText: copy.confirmText, dismissText: copy.dismissText };
+  const helpers = typeof window !== "undefined" ? window.cardHelpers : null;
+  if (helpers && typeof helpers.showConfirmationDialog === "function") {
+    return helpers.showConfirmationDialog(host, params);
+  }
+  if (typeof window !== "undefined" && typeof window.loadCardHelpers === "function") {
+    try {
+      const loaded = await window.loadCardHelpers();
+      if (loaded && typeof loaded.showConfirmationDialog === "function") return loaded.showConfirmationDialog(host, params);
+    } catch { /* fall through to the local dialog */ }
+  }
+  return showFallbackConfirmDialog(host, params);
+}
+function showFallbackConfirmDialog(host, params) {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const existing = document.querySelector("dialog.vallox-boost-confirm");
+    if (existing) existing.remove();
+    const dialog = document.createElement("dialog");
+    dialog.className = "vallox-boost-confirm";
+    dialog.setAttribute("role", "alertdialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "vallox-boost-confirm-title");
+    dialog.setAttribute("aria-describedby", "vallox-boost-confirm-text");
+    const style = document.createElement("style");
+    style.textContent = `
+      .vallox-boost-confirm { border: none; padding: 0; max-width: min(420px, calc(100vw - 32px)); width: 420px;
+        border-radius: var(--ha-dialog-border-radius, 28px);
+        background: var(--ha-dialog-surface-background, var(--card-background-color, var(--ha-card-background, #fff)));
+        color: var(--primary-text-color, #212121);
+        font-family: var(--primary-font-family, Roboto, Noto, sans-serif);
+        box-shadow: var(--ha-dialog-box-shadow, 0 8px 28px rgba(0,0,0,.4));
+        color-scheme: inherit; }
+      .vallox-boost-confirm::backdrop { background: var(--ha-dialog-scrim-color, rgba(0,0,0,.54)); }
+      .vallox-boost-confirm .vallox-confirm-title { margin: 0; padding: 24px 24px 8px; font-size: 1.25rem; font-weight: 500; line-height: 1.3; }
+      .vallox-boost-confirm .vallox-confirm-text { margin: 0; padding: 0 24px 8px; font-size: 1rem; line-height: 1.5; }
+      .vallox-boost-confirm .vallox-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 8px 16px 16px; }
+      .vallox-boost-confirm button { font: inherit; font-weight: 500; font-size: .95rem; border: 0; cursor: pointer;
+        min-height: 40px; padding: 0 20px; border-radius: var(--ha-button-border-radius, 20px); }
+      .vallox-boost-confirm .vallox-confirm-dismiss { background: transparent; color: var(--primary-color, #03a9f4); }
+      .vallox-boost-confirm .vallox-confirm-ok { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
+      .vallox-boost-confirm button:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
+    `;
+    const title = document.createElement("h2");
+    title.className = "vallox-confirm-title";
+    title.id = "vallox-boost-confirm-title";
+    title.textContent = params.title || "";
+    const text = document.createElement("p");
+    text.className = "vallox-confirm-text";
+    text.id = "vallox-boost-confirm-text";
+    text.textContent = params.text || "";
+    const actions = document.createElement("div");
+    actions.className = "vallox-confirm-actions";
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "vallox-confirm-dismiss";
+    dismiss.setAttribute("data-dismiss", "");
+    dismiss.textContent = params.dismissText || "Cancel";
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.className = "vallox-confirm-ok";
+    confirm.setAttribute("data-confirm", "");
+    confirm.textContent = params.confirmText || "OK";
+    actions.append(dismiss, confirm);
+    dialog.append(style, title, text, actions);
+    (document.body || host).append(dialog);
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      dialog.removeEventListener("cancel", onCancel);
+      dialog.removeEventListener("click", onBackdrop);
+      try { if (dialog.open) dialog.close(); } catch {}
+      dialog.remove();
+      resolve(!!ok);
+    };
+    const onCancel = (event) => { event.preventDefault(); finish(false); };
+    const onBackdrop = (event) => {
+      const box = dialog.getBoundingClientRect();
+      if (event.target === dialog || event.clientX < box.left || event.clientX > box.right
+        || event.clientY < box.top || event.clientY > box.bottom) finish(false);
+    };
+    dialog.addEventListener("cancel", onCancel);
+    dialog.addEventListener("click", onBackdrop);
+    dismiss.addEventListener("click", () => finish(false));
+    confirm.addEventListener("click", () => finish(true));
+    try { dialog.showModal(); } catch { dialog.setAttribute("open", ""); }
+    confirm.focus();
+  });
+}
 
 
 function texts(hass) {
@@ -538,7 +678,18 @@ const GRAPHIC_TEXT = {
     next: "Next readout", increase: "Increase fan level", decrease: "Decrease fan level",
     readout: "Readout", bypass: "Bypass", filter_f7: "Outdoor filter · F7", active: "Active",
     action_error: "Action failed", core_fan: "Fan speed", defrost: "Defrost",
-    boost: "Boost", fireplace: "Fireplace", heat_action: "Heating", shower_action: "Shower", minutes: "min",
+    boost: "Boost", boost_marker: "Boost", fireplace: "Fireplace", heat_action: "Heating", shower_action: "Shower", minutes: "min",
+    cancel: "Cancel", ok: "OK",
+    boost_start_title: "Start Boost?", boost_start_confirm: "Start",
+    boost_start_text: "Fans go to level {level} for {minutes} minutes. The unit can't cancel Boost; stopping later only restores the previous fan level.",
+    boost_stop_title: "Stop Boost?", boost_stop_confirm: "Stop",
+    boost_stop_text: "This sets the fan back to level {previous}; the unit's own boost timer may keep running.",
+    boost_stop_unknown_text: "The previous fan level is unknown, so this won't change anything. The unit's own boost timer may keep running. Set the level with +/−, or wait for the timer.",
+    fireplace_start_title: "Start Fireplace?", fireplace_start_confirm: "Start",
+    fireplace_start_text: "The extract fan stops for {minutes} minutes. The unit can't cancel Fireplace; stopping later only restores the previous fan level.",
+    fireplace_stop_title: "Stop Fireplace?", fireplace_stop_confirm: "Stop",
+    fireplace_stop_text: "This sets the fan back to level {previous}; the unit's own fireplace timer may keep running.",
+    fireplace_stop_unknown_text: "The previous fan level is unknown, so this won't change anything. The unit's own fireplace timer may keep running. Set the level with +/−, or wait for the timer.",
     boost_stop: "The unit cannot cancel built-in boost. This sets the fan back to the previous level; the boost timer may keep running.",
     boost_stop_unknown: "The unit cannot cancel built-in boost, and the previous fan level is unknown. Set the level with +/−, or wait for the timer.",
     recovery_label: ["Heat", "recovery"], bypass_open: "Bypass open", bypass_closed: "Bypass closed",
@@ -549,7 +700,18 @@ const GRAPHIC_TEXT = {
     next: "Nächste Anzeige", increase: "Lüfterstufe erhöhen", decrease: "Lüfterstufe senken",
     readout: "Anzeige", bypass: "Bypass", filter_f7: "Außenfilter · F7", active: "Aktiv",
     action_error: "Aktion fehlgeschlagen", core_fan: "Lüfterleistung", defrost: "Abtauung",
-    boost: "Boost", fireplace: "Kamin", heat_action: "Heizen", shower_action: "Duschen", minutes: "Min",
+    boost: "Boost", boost_marker: "Stoßlüftung", fireplace: "Kamin", heat_action: "Heizen", shower_action: "Duschen", minutes: "Min",
+    cancel: "Abbrechen", ok: "OK",
+    boost_start_title: "Boost starten?", boost_start_confirm: "Starten",
+    boost_start_text: "Die Lüfter gehen für {minutes} Minuten auf Stufe {level}. Das Gerät kann den Boost nicht abbrechen; ein späteres Stoppen setzt nur die vorherige Lüfterstufe zurück.",
+    boost_stop_title: "Boost stoppen?", boost_stop_confirm: "Stoppen",
+    boost_stop_text: "Die Lüfterstufe wird auf Stufe {previous} zurückgesetzt; der Boost-Timer des Geräts kann weiterlaufen.",
+    boost_stop_unknown_text: "Die vorherige Lüfterstufe ist unbekannt, daher ändert sich nichts. Der Boost-Timer des Geräts kann weiterlaufen. Stufe mit +/− setzen oder auf den Timer warten.",
+    fireplace_start_title: "Kamin starten?", fireplace_start_confirm: "Starten",
+    fireplace_start_text: "Der Abluftventilator bleibt für {minutes} Minuten stehen. Das Gerät kann den Kaminbetrieb nicht abbrechen; ein späteres Stoppen setzt nur die vorherige Lüfterstufe zurück.",
+    fireplace_stop_title: "Kamin stoppen?", fireplace_stop_confirm: "Stoppen",
+    fireplace_stop_text: "Die Lüfterstufe wird auf Stufe {previous} zurückgesetzt; der Kamin-Timer des Geräts kann weiterlaufen.",
+    fireplace_stop_unknown_text: "Die vorherige Lüfterstufe ist unbekannt, daher ändert sich nichts. Der Kamin-Timer des Geräts kann weiterlaufen. Stufe mit +/− setzen oder auf den Timer warten.",
     boost_stop: "Das Gerät kann den eingebauten Boost nicht abbrechen. Die Lüfterstufe wird auf den vorherigen Wert zurückgesetzt; der Boost-Timer kann weiterlaufen.",
     boost_stop_unknown: "Das Gerät kann den eingebauten Boost nicht abbrechen, und die vorherige Lüfterstufe ist unbekannt. Stufe mit +/− setzen oder auf den Timer warten.",
     recovery_label: ["Wärmerück-", "gewinnung"], bypass_open: "Bypass offen", bypass_closed: "Bypass geschlossen",
@@ -654,6 +816,8 @@ const GRAPHIC_CSS = `
   .action-detail { font-size:15px; }
   .strip { fill:var(--line); opacity:.35; } .lcd { fill:var(--line); fill-opacity:.22; stroke:var(--line); }
   .big { font-size:64px; font-weight:600; letter-spacing:-3px; }
+  .big.named { font-size:44px; letter-spacing:-1px; }
+  .boost-marker { font-size:22px; font-weight:600; letter-spacing:0; fill:var(--muted); }
   .title { font-size:24px; font-weight:600; } .value { font-size:28px; font-weight:600; }
   .control-symbol { stroke:currentColor; stroke-width:4; stroke-linecap:round; fill:none; pointer-events:none; }
   .direction { stroke:currentColor; stroke-width:2; fill:none; }
@@ -789,8 +953,7 @@ function renderControllerSvg(m) {
   }).join("");
   content += `<g transform="translate(0 ${displayY - 174})"><rect class="lcd" x="48" y="174" width="504" height="180" rx="18"/>`
     + svgText(72, 202, e.climate ? t.fan_speed : g.core_fan, "muted")
-    + svgText(300, 267, e.climate ? `${m.level ?? "—"} / ${m.max}` :
-      (m.fanPercentage ?? m.formatted("fan_speed", " %")), "big", "middle");
+    + graphicFanLevelMarkup(m, 300, 267, "big", "middle");
   const readout = m.readouts[m.selected];
   if (readout) content += svgText(72, 310, readout[0], "muted") + svgText(72, 338, readout[1], "value" + (readout[2] ? " " + readout[2] : ""));
   if (m.readouts.length > 1) content += graphicButton(400, 286, 60, 60, g.previous, "previous", false, "▲")
@@ -942,7 +1105,7 @@ function renderExchangerSvg(m) {
   if (e.summer_mode) content += '<g data-bypass="' + (bypass ? 'open' : 'closed') + '"><circle class="led" cx="410" cy="574" r="5"/><path class="heater ' + (bypass ? 'hot' : '') + '" d="' + (bypass ? 'M410 574l22 -20' : 'M410 574h28') + '"/></g>'
     + svgText(bypass ? 300 : 456,608,m.value("summer_mode") === null ? g.bypass + " —" : bypass ? g.bypass_open : g.bypass_closed,"muted","middle");
   if (m.config.show_status !== false) {
-    if (e.climate || e.fan_speed || e.fan) content += '<g aria-label="' + escapeGraphic(t.fan_speed) + '">' + svgText(32,655,(e.climate ? (m.level ?? "—")+" / "+m.max : m.fanPercentage ?? m.formatted("fan_speed"," %")),"muted") + '</g>';
+    if (e.climate || e.fan_speed || e.fan) content += '<g aria-label="' + escapeGraphic(t.fan_speed) + '">' + graphicFanLevelMarkup(m, 32, 655, "muted", "start") + '</g>';
     if (m.boost && m.config.show?.boost_remaining !== false) content += svgText(568,655,graphicTimedLabel(m.switchKind === "fireplace" ? g.fireplace : g.boost, t.minutes, { level: m.boostLevel, minutes: m.boostMinutes, remaining: m.boostRemaining }).aria,"muted","end");
   }
   if (m.alarm && m.config.show?.alarms !== false) content += '<circle class="warning" cx="546" cy="218" r="7"><title>' + escapeGraphic(g.alarm) + '</title></circle>';
@@ -1029,17 +1192,24 @@ class ValloxGraphicCard extends HTMLElement {
       if (mode) call = ["climate", "set_fan_mode", { entity_id: e.climate, fan_mode: mode }];
     }
     if (action === "boost" && e.boost_switch && graphicAvailable(this._hass.states[e.boost_switch])) {
-      if (!m.boost) {
-        if (m.level != null) {
-          this._boostPrevLevel = String(m.level);
+      if (this._boostConfirming) return;
+      const starting = !m.boost;
+      const prev = starting ? (m.level != null ? String(m.level) : null)
+        : (this._boostPrevLevel || readBoostPrevLevel(e.boost_switch));
+      this._boostConfirming = true;
+      let confirmed = false;
+      try {
+        confirmed = await showBoostConfirmDialog(this, boostConfirmCopy(m, { starting, prevLevel: starting ? null : prev }));
+      } finally { this._boostConfirming = false; }
+      if (!confirmed) return;
+      if (starting) {
+        if (prev) {
+          this._boostPrevLevel = prev;
           writeBoostPrevLevel(e.boost_switch, this._boostPrevLevel);
         }
         call = ["switch", "turn_on", { entity_id: e.boost_switch }];
-      } else {
-        const prev = this._boostPrevLevel || readBoostPrevLevel(e.boost_switch);
-        if (m.canFan && prev && m.modes.includes(String(prev))) {
-          call = ["climate", "set_fan_mode", { entity_id: e.climate, fan_mode: String(prev) }];
-        }
+      } else if (m.canFan && prev && m.modes.includes(String(prev))) {
+        call = ["climate", "set_fan_mode", { entity_id: e.climate, fan_mode: String(prev) }];
       }
     }
     if (action === "heat" && m.canHeat && effectiveExchanger(m.config).post_heater) call = ["climate", "set_hvac_mode",
@@ -1717,6 +1887,7 @@ for (const [strategyType, description] of [["dashboard", "Graphic wall controlle
 }
 window.valloxDashboard = { version: VALLOX_DASHBOARD_VERSION, buildSection, buildView, findUnits, SECTIONS,
   graphicModel, renderControllerSvg, renderExchangerSvg, graphicExchangerOptions, graphicHeatingSlot,
-  graphicTimedLabel, boostSwitchKind, timerRemainingMinutes, BUILTIN_SWITCH_MINUTES,
+  graphicTimedLabel, graphicFanLevelDisplay, boostConfirmCopy, showBoostConfirmDialog, showFallbackConfirmDialog,
+  formatGraphicTemplate, boostSwitchKind, timerRemainingMinutes, BUILTIN_SWITCH_MINUTES,
   resolveSetup, effectiveExchanger, detectBackends, wizardView, wizardSet, wizardSetEntity, wizardSchema, valloxCardForm,
   MODEL_PRESETS, BACKENDS, POST_HEATERS, WIZARD_TEXT, toYaml };

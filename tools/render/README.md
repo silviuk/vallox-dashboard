@@ -1,8 +1,9 @@
 Open `index.html` directly in a browser. All resources are local. No server, dependencies,
 fonts, remote images, or Home Assistant connection are used. Buttons only log mock calls.
 
-Query options: `?theme=dark`, `?lang=de`, `?variant=bypass`, `?variant=stopped`, `?variant=active`
-(all three action buttons on), `?animation=on|off`, `?layout=phone` (390 px), `?layout=wide` (1280 px),
+Query options: `?theme=dark`, `?lang=de`, `?variant=bypass`, `?variant=stopped`, `?variant=idle`, `?variant=active`
+(all three action buttons on; the stored fan mode stays 3 so an active Boost display reads `8 (Boost)`),
+`?dialog=boost-start` / `?dialog=boost-stop` (opens the Boost confirmation), `?animation=on|off`, `?layout=phone` (390 px), `?layout=wide` (1280 px),
 `?view=controller` / `?view=exchanger`, `?sample=500se` (a real ValloPlus 500 SE's temperatures),
 `?exchanger=outdoor_right` (the 500 SE exchanger preset) and the single options `?exchanger_layout=`,
 `?supply_fan=` and `?post_heater=false`; `?fault=0` or `?fault=5` (sets the fault code, shows the Protection and Alarms tiles and the controller fault readout), `?defrost=on` (heat-exchanger defrost protection active). Combine with `&`.
