@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.9
 
 - Add an optional `exchanger:` block, on the strategy and on `custom:vallox-graphic-card`, so the heat-exchanger graphic can match units that are not laid out like the default drawing. All three keys are optional, and without them the drawing is byte-identical to 1.2.8.
   - `exchanger.layout`: `standard` (default) or `outdoor_right`. `outdoor_right` orders the ducts exhaust, supply, extract, outdoor from left to right, so outdoor air enters on the right, and mirrors the cell flow so no lanes cross (the open bypass still crosses the exhaust lane once, at a right angle). The heat-recovery badge and the bypass flap move to the right-hand side.
@@ -8,6 +8,8 @@
   - `exchanger.post_heater`: `true` (default) or `false`. `false` is for units with only a pre-heater: it hides the post-heater zigzag and the Post-heating LED, even when the `post_heating` entity exists, and leaves the controller Heating button visible but disabled. The button is relabelled Post-heating / Nachheizung, is not clickable, makes no service call, and has a tooltip that no post-heater is fitted. Heating mode only enables the L2 post-heater, so the button would otherwise do nothing on those units.
 - The card rejects invalid `exchanger` values; the strategy ignores them.
 - Offline preview: `?exchanger=outdoor_right`, `?exchanger_layout=`, `?supply_fan=`, `?post_heater=false`, `?sample=500se` and `?variant=preheat`, plus `tools/render/capture-layout.mjs` for before/after PNGs.
+
+- Preserve the 1.2.8 look and behaviour when `exchanger` is omitted: default controller and exchanger SVGs stay byte-identical to 1.2.8 (dark-mode filter contrast, animation option, active buttons, 1.2.1 flat artwork, neutral gray surfaces, 600 px wide-layout cap, full-width stacked phone cards and the ValloPlus exchanger shape).
 
 ## 1.2.8
 
