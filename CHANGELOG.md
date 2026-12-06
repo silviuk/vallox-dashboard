@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- In `layout: outdoor_right`, keep the default upright heat-exchanger cell (vertices at the top and bottom) and route the flows as a left-right mirror of the default: both streams meet the same face midpoints, approaching from above with straight vertical and horizontal exterior runs, so the crossing inside the cell stays symmetric. The previous routing entered the cell from the side and made the hexagon look rotated. The default drawing is unchanged.
+
+
 ## 1.2.9
 
 - Add an optional `exchanger:` block, on the strategy and on `custom:vallox-graphic-card`, so the heat-exchanger graphic can match units that are not laid out like the default drawing. All three keys are optional, and without them the drawing is byte-identical to 1.2.8.

@@ -633,14 +633,16 @@ function renderExchangerSvg(m) {
       + (cue ? ' marker-end="url(#flow-arrow-' + color + ')"' : "") + ' d="' + path + '"/></g>';
   };
   if (alt) {
-    // Outdoor air enters on the right and the cell flows are mirrored, so no lanes cross
-    // except the open-bypass lane across the exhaust lane (one right-angle crossing).
-    content += stream("outdoor", bypass ? "M510 194V330H470" : "M510 194V330H350", "cold", "motor_in")
+    // Same upright cell as the default (point at top and bottom, face midpoints 250/350, 330/498).
+    // Streams are a left-right mirror of the default X: each lane meets a face from above or
+    // below with a short diagonal or a vertical, and exterior runs are only vertical or horizontal.
+    // The open bypass still crosses the exhaust lane once, at a right angle.
+    content += stream("outdoor", bypass ? "M510 194V300H430" : "M510 194V300H400L350 330", "cold", "motor_in")
       + stream("extract", "M370 194V270H250V330", "warm", "motor_out")
       + stream("supply", bypass ? "M150 560V300H210V194" : "M250 498H150V300H210V194", bypass ? "cold" : "warm", "motor_in")
       + stream("exhaust", "M350 498V584H80V194", "cold", "motor_out")
       + stream("extract", "M250 330L350 498", "", "motor_out", true);
-    if (bypass) content += stream("supply", "M470 330V560H150", "cold", "motor_in", false, 'data-bypass-route="supply"');
+    if (bypass) content += stream("supply", "M430 300V560H150", "cold", "motor_in", false, 'data-bypass-route="supply"');
     else content += stream("supply", "M350 330L250 498", "", "motor_in", true);
   } else {
   // Separate exterior lanes; every component is centred on its own continuous stream.
@@ -678,7 +680,7 @@ function renderExchangerSvg(m) {
   const heater = (role, x, y) => !e[role] ? "" : '<g data-on-stream="supply"><title>' + escapeGraphic(t[role]) + '</title><path data-heater="' + role + '" class="heater ' + (m.on(role) ? 'hot' : '') + '" d="M' + (x-24) + ' ' + y + 'l8 -12 8 24 8 -24 8 24 8 -24 8 12"/></g>';
   const heaterV = (role, x, y) => !e[role] ? "" : '<g data-on-stream="supply"><title>' + escapeGraphic(t[role]) + '</title><path data-heater="' + role + '" class="heater ' + (m.on(role) ? 'hot' : '') + '" d="M' + x + ' ' + (y-21) + 'l-10 7 20 7 -20 7 20 7 -20 7 10 7"/></g>';
   const postHeater = (x, y) => opts.post_heater ? heater("post_heating", x, y) : "";
-  content += alt ? heaterV("front_heating",420,330) + postHeater(150,360)
+  content += alt ? heaterV("front_heating",450,300) + postHeater(150,360)
     : heater("front_heating",210,284) + postHeater(480,280);
   if (!bypass && (e.efficiency || [e.outdoor,e.extract,e.exhaust].every(Boolean))) content += (alt
       ? '<g aria-label="' + escapeGraphic(t.efficiency) + '"><rect class="cell" x="412" y="486" width="112" height="54" rx="10"/>'

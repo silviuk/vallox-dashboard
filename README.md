@@ -300,7 +300,7 @@ The default drawing (`standard`) is an abstract ValloPlus-style front view. Real
 
 | Key | Values (default first) | Effect |
 |---|---|---|
-| `layout` | `standard`, `outdoor_right` | `standard`: ducts left to right are 4 exhaust, 1 outdoor, 2 extract, 3 supply. `outdoor_right`: 4 exhaust, 3 supply, 2 extract, 1 outdoor, with outdoor air entering on the right and the cell flow mirrored so that no lanes cross. Port numbers stay with their roles. F7 stays on the outdoor lane and G3 on the extract lane. |
+| `layout` | `standard`, `outdoor_right` | `standard`: ducts left to right are 4 exhaust, 1 outdoor, 2 extract, 3 supply. `outdoor_right`: 4 exhaust, 3 supply, 2 extract, 1 outdoor, with outdoor air entering on the right. The cell stays the same upright hexagon as the default; the two streams meet the same face midpoints as a left-right mirror, with straight vertical and horizontal exterior runs, so the crossing stays symmetric and no lanes cross. Port numbers stay with their roles. F7 stays on the outdoor lane and G3 on the extract lane. |
 | `supply_fan` | `after_cell`, `before_cell` | Only used with `layout: outdoor_right`. `before_cell` puts the supply fan on the outdoor lane, ahead of the pre-heater and the cell; the extract fan stays after the cell on the exhaust lane. `after_cell` puts it on the supply lane. |
 | `post_heater` | `true`, `false` | `false` is for units that only have a pre-heater (`front_heating`). It hides the post-heater zigzag in the exchanger and the Post-heating LED in the controller, whatever the `post_heating` entity reports. The controller Heating button stays in place, but is relabelled **Post-heating** / **Nachheizung**, greyed out and not clickable, with a tooltip that no post-heater is fitted (EN: “No post-heater is fitted”; DE: “Kein Nachheizregister eingebaut”). Heating mode only enables the L2 post-heater, so on those units the button would otherwise do nothing. To drop only the zigzag, or to hide a heater entity entirely, you can also set the role to `null` in `entities`. |
 
@@ -327,7 +327,7 @@ strategy:
     post_heater: false
 ```
 
-In `outdoor_right`, the pre-heater sits on the outdoor lane in front of the cell, the heat-recovery badge moves beside the cell on the right, and the open bypass runs down the right, under the cell and up the supply lane, crossing the exhaust lane once at a right angle. The card shows an error for invalid values; the strategy ignores them. Preview both drawings offline with `tools/render/index.html?sample=500se&exchanger=outdoor_right` and `node tools/render/capture-layout.mjs <out-dir>`.
+In `outdoor_right`, the cell stays the default upright hexagon and the flows meet it from above, like a left-right mirror of the default crossing. The pre-heater sits on the outdoor lane in front of the cell, the heat-recovery badge moves beside the cell on the right, and the open bypass runs down the right, under the cell and up the supply lane, crossing the exhaust lane once at a right angle. The card shows an error for invalid values; the strategy ignores them. Preview both drawings offline with `tools/render/index.html?sample=500se&exchanger=outdoor_right` and `node tools/render/capture-layout.mjs <out-dir>`.
 
 ### Layout, theme and motion
 
