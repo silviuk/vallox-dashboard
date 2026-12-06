@@ -30,7 +30,8 @@ const TEXT = {
     temps_48h: "Air temperatures (48 h)", air_24h: "Indoor air (24 h)", activity_24h: "Activity (24 h)",
     history: "Ventilation history",
     alarms: "Alarms", filter_warning: "Filter warning", error_relay: "Error relay",
-    cell_freeze_alarm: "Cell freeze alarm", fault_code: "Fault code", no_fault: "No fault",
+    cell_freeze_alarm: "Heat exchanger defrost", fault_code: "Fault code", no_fault: "No fault",
+    protection: "Protection",
     alarm_alert: "The unit reports an alarm. Check the alarm tiles below.",
     boost_remaining: "Built-in boost time left", unit_setpoints: "Unit setpoints (read-only)",
     bypass_setpoint: "Bypass setpoint", preheat_setpoint: "Preheat setpoint", defrost_setpoint: "Defrost setpoint",
@@ -63,7 +64,8 @@ const TEXT = {
     temps_48h: "Lufttemperaturen (48 h)", air_24h: "Raumluft (24 h)", activity_24h: "Aktivität (24 h)",
     history: "Lüftungsverlauf",
     alarms: "Alarme", filter_warning: "Filterwarnung", error_relay: "Störmelderelais",
-    cell_freeze_alarm: "Frostalarm am Tauscher", fault_code: "Fehlercode", no_fault: "Kein Fehler",
+    cell_freeze_alarm: "Wärmetauscher-Abtauung", fault_code: "Fehlercode", no_fault: "Kein Fehler",
+    protection: "Schutzfunktion",
     alarm_alert: "Das Gerät meldet einen Alarm. Bitte die Alarmkacheln unten prüfen.",
     boost_remaining: "Geräte-Boost Restzeit", unit_setpoints: "Geräte-Sollwerte (nur Anzeige)",
     bypass_setpoint: "Bypass-Sollwert", preheat_setpoint: "Vorheiz-Sollwert", defrost_setpoint: "Abtau-Sollwert",
@@ -126,7 +128,7 @@ const PACKAGE_ENTITIES = {
   auto_humidity_minutes: "input_number.vallox_auto_humidity_boost_minutes",
   auto_humidity_cooldown: "timer.vallox_auto_humidity_cooldown",
 };
-const ALARM_ROLES = ["filter_warning", "error_relay", "cell_freeze_alarm", "fault_code"];
+const ALARM_ROLES = ["filter_warning", "error_relay", "fault_code"];
 const SETPOINT_ROLES = ["bypass_setpoint", "preheat_setpoint", "defrost_setpoint", "defrost_hysteresis", "post_heating_target", "maximum_fan_speed"];
 const SHOWER_PRESETS = [{ minutes: 15, level: 6 }, { minutes: 15, level: 7 }, { minutes: 30, level: 6 }, { minutes: 30, level: 7 }];
 
@@ -299,6 +301,16 @@ function alarmCards(hass, e, t) {
   }));
 }
 
+function protectionCards(hass, e, t) {
+  // Heat-exchanger defrost is a protection mode (supply fan pauses to protect the
+  // cell), not a fault, so it stays out of the Alarms group and is never red.
+  return group(t.protection, "mdi:snowflake-thermometer", [
+    tile(hass, e.cell_freeze_alarm, t.cell_freeze_alarm, {
+      icon: "mdi:snowflake-thermometer", color: "light-blue",
+    }),
+  ]);
+}
+
 function temperatureFlow(hass, e, t) {
   if (![e.outdoor, e.supply, e.extract, e.exhaust].every((id) => exists(hass, id))) return null;
   const temperature = (r) => `**${t[r]}** {{ states('${e[r]}') }} {{ state_attr('${e[r]}', 'unit_of_measurement') or '' }}`;
@@ -386,7 +398,7 @@ const GRAPHIC_TEXT = {
     heating: "Heating mode", filter: "Service", alarm: "Alarm", previous: "Previous readout",
     next: "Next readout", increase: "Increase fan level", decrease: "Decrease fan level",
     readout: "Readout", bypass: "Bypass", filter_f7: "Outdoor filter · F7", active: "Active",
-    action_error: "Action failed", core_fan: "Fan speed", freeze: "Cell freeze",
+    action_error: "Action failed", core_fan: "Fan speed", freeze: "Defrost protection",
     boost: "Boost", heat_action: "Heating", shower_action: "Shower", minutes: "min",
     recovery_label: ["Heat", "recovery"], bypass_open: "Bypass open", bypass_closed: "Bypass closed",
     post_heater_missing: "No post-heater is fitted" },
@@ -394,7 +406,7 @@ const GRAPHIC_TEXT = {
     heating: "Heizbetrieb", filter: "Wartung", alarm: "Alarm", previous: "Vorherige Anzeige",
     next: "Nächste Anzeige", increase: "Lüfterstufe erhöhen", decrease: "Lüfterstufe senken",
     readout: "Anzeige", bypass: "Bypass", filter_f7: "Außenfilter · F7", active: "Aktiv",
-    action_error: "Aktion fehlgeschlagen", core_fan: "Lüfterleistung", freeze: "Tauscherfrost",
+    action_error: "Aktion fehlgeschlagen", core_fan: "Lüfterleistung", freeze: "Frostschutz aktiv",
     boost: "Boost", heat_action: "Heizen", shower_action: "Duschen", minutes: "Min",
     recovery_label: ["Wärmerück-", "gewinnung"], bypass_open: "Bypass offen", bypass_closed: "Bypass geschlossen",
     post_heater_missing: "Kein Nachheizregister eingebaut" },
@@ -707,7 +719,7 @@ function renderExchangerSvg(m) {
     if (e.climate || e.fan_speed || e.fan) content += '<g aria-label="' + escapeGraphic(t.fan_speed) + '">' + svgText(32,655,(e.climate ? (m.level ?? "—")+" / "+m.max : m.fanPercentage ?? m.formatted("fan_speed"," %")),"muted") + '</g>';
     if (m.boost && m.config.show?.boost_remaining !== false) content += svgText(568,655,g.boost+' · '+(e.boost_remaining ? m.formatted("boost_remaining",' '+t.minutes) : g.active),"muted","end");
   }
-  if (m.on("cell_freeze_alarm") && m.config.show?.alarms !== false) content += svgText(300,655,g.freeze,"muted","middle");
+  if (m.on("cell_freeze_alarm")) content += svgText(300,655,g.freeze,"muted","middle");
   if (m.alarm && m.config.show?.alarms !== false) content += '<circle class="warning" cx="546" cy="218" r="7"><title>' + escapeGraphic(g.alarm) + '</title></circle>';
   return graphicSvg(g.exchanger, content, m.duration, m.config.show_status !== false || m.on("cell_freeze_alarm") ? 676 : 650);
 }
@@ -876,6 +888,7 @@ const BUILDERS = {
       flow ? temperatureFlow(hass, e, t) : null,
       ...(show.shower_boost !== false ? showerCards(hass, e, t, config) : []),
       ...(show.auto_humidity !== false ? humidityCards(hass, e, t) : []),
+      ...protectionCards(hass, e, t),
       ...(show.alarms !== false ? alarmCards(hass, e, t) : []),
       ...group(t.air_temperatures, "mdi:thermometer", [
         tile(hass, e.outdoor, t.outdoor, { icon: "mdi:home-import-outline", color: "teal" }),

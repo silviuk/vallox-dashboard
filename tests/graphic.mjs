@@ -205,7 +205,18 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   stopped.states[roles.status].state = "on"; stopped.states[roles.motor_in].state = "off";
   check(!model(stopped).running("motor_in") && model(stopped).running("motor_out"), "each motor controls its own flow");
   const bypass = clone(); bypass.states[roles.summer_mode].state = "on"; bypass.states[roles.cell_freeze_alarm].state = "on";
-  check(render("exchanger", bypass).includes('data-bypass="open"') && render("exchanger", bypass).includes("Cell freeze"), "bypass and freeze alarm highlights");
+  check(render("exchanger", bypass).includes('data-bypass="open"') && render("exchanger", bypass).includes("Defrost protection"), "bypass open and defrost protection label");
+  const onlyDefrost = clone(); onlyDefrost.states[roles.cell_freeze_alarm].state = "on";
+  const defrostEx = render("exchanger", onlyDefrost);
+  const alarmLed = (svg) => svg.match(/<circle[^>]*><title>Alarm<\/title><\/circle>/)?.[0] || "";
+  check(model(onlyDefrost).alarm === false && !defrostEx.includes('class="warning"')
+    && defrostEx.includes("Defrost protection") && !defrostEx.includes("Cell freeze")
+    && !alarmLed(render("controller", onlyDefrost)).includes("lit"),
+    "defrost protection does not raise the alarm LED or the red warning mark");
+  const deDefrost = render("exchanger", { ...onlyDefrost, locale: { language: "de" } });
+  check(deDefrost.includes("Frostschutz aktiv") && !deDefrost.includes("Frostalarm")
+    && !/Alarm|Fehler|Fault/i.test(deDefrost),
+    "German exchanger uses Frostschutz aktiv, not an alarm word");
   const summer = render("exchanger", bypass);
   check(summer.includes('data-bypass-route="supply"') && !summer.includes('data-cell-stream="supply"') && summer.includes('data-cell-stream="extract"'), "summer routes supply around core while extract keeps recovering path");
   const bypassRoute = summer.match(/data-bypass-route="supply"[^>]*d="([^"]+)"/);
@@ -231,8 +242,10 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
 
   // ---- Exchanger layout options (exchanger.layout / supply_fan / post_heater) ----
   const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
-  check(sha(crossing) === "9c313c9dd92d0d177c1a8b5c1218ca0fb0a543fd7de66dd2300b8bb0982668a5" && sha(summer) === "6d4a5442d0166456182a0d82f956522987f2076edbf6968877461a68526d57ca",
-    "default exchanger SVG (closed and open bypass) is byte-identical to 1.2.8");
+  check(sha(crossing) === "9c313c9dd92d0d177c1a8b5c1218ca0fb0a543fd7de66dd2300b8bb0982668a5",
+    "default winter exchanger SVG is byte-identical to 1.2.8");
+  check(sha(summer) === "33696a8a8bf7e78147a15f3b9730a225336e651435003e6c99f160fadb6bdd82",
+    "open-bypass exchanger SVG matches the defrost-protection wording");
   check(sha(render("controller")) === "c488f30e0bf7c3f771807169042b7dd2d8d72a8be51acfe8b8c1947e95a24ffb",
     "default controller SVG is byte-identical to 1.2.8");
   const faultSvg = (h, n = 0) => {

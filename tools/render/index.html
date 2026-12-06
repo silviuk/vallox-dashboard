@@ -61,6 +61,9 @@
     set("sensor.ventilation_incoming_temperature", "9");
   }
   if (params.has("fault")) hass.states["sensor.ventilation_fault_code"].state = params.get("fault");
+  if (params.get("defrost") === "on" || params.get("variant") === "defrost") {
+    hass.states["binary_sensor.ventilation_cell_freeze_alarm"].state = "on";
+  }
   // Exchanger options: ?exchanger=outdoor_right is the 500 SE preset; ?layout=, ?supply_fan= and ?post_heater=false
   // set them individually. Without any of these the default drawing is rendered.
   const exchanger = {};
@@ -88,18 +91,20 @@
     return true;
   };
   const visible = (config) => !config.visibility?.length || config.visibility.every(matchCondition);
-  const showAlarms = params.has("fault") || params.get("groups") === "alarms" || params.get("readout") === "fault";
+  const showAlarms = params.has("fault") || params.get("groups") === "alarms" || params.get("readout") === "fault"
+    || params.get("defrost") === "on" || params.get("variant") === "defrost" || params.get("groups") === "protection";
+  const extraHeading = (c) => c && (c.icon === "mdi:alert" || c.icon === "mdi:snowflake-thermometer");
   const configs = params.has("view")
     ? [{type:"custom:vallox-graphic-card",view:params.get("view"),grid_options:{columns:12,rows:"auto"},...(animation?{animation}:{}),...exchangerOptions}]
     : window.valloxDashboard.buildSection(hass, {style:"graphic",section:"overview",...(animation?{animation}:{}),...exchangerOptions}).cards;
-  let graphics = 0, seenAlarms = false;
+  let graphics = 0, seenExtra = false;
   for (const config of configs) {
     const graphic = config.type === "custom:vallox-graphic-card";
     if (!graphic && config.type !== "heading" && config.type !== "tile") continue;
     if (showAlarms && graphics >= 2) {
-      if (config.type === "heading" && config.icon === "mdi:alert") seenAlarms = true;
-      else if (seenAlarms && config.type === "heading") break;
-      else if (!seenAlarms) continue;
+      if (config.type === "heading" && extraHeading(config)) seenExtra = true;
+      else if (config.type === "heading" && seenExtra && !extraHeading(config)) break;
+      else if (!seenExtra) continue;
     }
     if (!graphic && !visible(config)) continue;
     const card = document.createElement(graphic ? "vallox-graphic-card" : "div");
@@ -114,10 +119,15 @@
         // Binary sensors stay neutral when off; numeric sensors (the red fault tile) stay coloured.
         const isToggle = domain === "binary_sensor" || domain === "switch";
         const accent = !!config.color && (isToggle ? state === "on" : !["unavailable", "unknown", ""].includes(state));
-        if (config.color) card.style.setProperty("--tile-color", config.color === "red" ? "var(--error-color,#db625a)" : config.color);
+        if (config.color) {
+          const paint = config.color === "red" ? "var(--error-color,#db625a)"
+            : config.color === "light-blue" ? "#03a9f4" : config.color;
+          card.style.setProperty("--tile-color", paint);
+        }
         card.innerHTML = `<div class="icon${accent ? " accent" : ""}"></div><div class="meta"><div class="name"></div><div class="state${accent ? " accent" : ""}"></div></div>`;
         card.querySelector(".name").textContent = config.name || config.entity;
-        card.querySelector(".state").textContent = state;
+        const defrost = config.entity === "binary_sensor.ventilation_cell_freeze_alarm";
+        card.querySelector(".state").textContent = defrost && state === "on" ? "Active" : defrost && state === "off" ? "Off" : state;
       }
     }
     const grid = config.grid_options || (graphic ? card.getGridOptions() : {columns:12});

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Colour the fault code as an error only when the code is greater than 0. On the Alarms tile and on the controller readout, 0, unknown, unavailable and empty stay in the normal text colour; the controller shows "No fault" / "Kein Fehler" when the code is 0. The alarm banner, alarm LED and exchanger warning mark were already limited to a real fault and are unchanged.
+- Call the heat-exchanger defrost a protection mode, not an alarm: the tile is labelled "Heat exchanger defrost" / "Wärmetauscher-Abtauung", uses a snowflake icon and a light-blue colour, and lives in a Protection group. It no longer turns the alarm banner, the controller Alarm LED or the red exchanger mark on. The diagram says "Defrost protection" / "Frostschutz aktiv" while the supply fan is paused.
 
 ## 1.2.10
 

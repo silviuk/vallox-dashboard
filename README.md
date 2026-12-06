@@ -31,7 +31,7 @@ Supported integrations (auto-discovered):
 - **Status:** supply and extract fan, pre- and post-heating, summer mode, bypass, cell state.
 - **Filter & service:** service counter or filter date, plus a warning when service is due.
 - **History:** air temperatures (48 h), indoor air (24 h) and an activity timeline (24 h).
-- **vallox2mqtt 1.2 extras (plugin 1.1.0+):** alarm tiles and a live alarm banner (filter warning, error relay, cell freeze alarm, or fault code > 0), built-in boost time remaining, and read-only unit setpoints. The raw defrost hysteresis diagnostic is excluded. The fault-code tile and the controller readout use the error colour only when the code is greater than 0; 0, unknown, unavailable and empty stay neutral, and the readout then shows "No fault".
+- **vallox2mqtt 1.2 extras (plugin 1.1.0+):** alarm tiles and a live alarm banner (filter warning, error relay, or fault code > 0), a Protection tile for heat-exchanger defrost (not an alarm: the supply fan pauses to protect the cell), built-in boost time remaining, and read-only unit setpoints. The raw defrost hysteresis diagnostic is excluded. The fault-code tile and the controller readout use the error colour only when the code is greater than 0; 0, unknown, unavailable and empty stay neutral, and the readout then shows "No fault".
 - **Temperature flow strip:** outdoor → supply, heat recovery, extract → exhaust, when all four temperatures exist. Defaults on for units that already expose 1.2 extras; older units keep their original layout unless you opt in.
 - **Optional shower boost:** timed fan-level buttons, plus countdown and cancel while active, when the package entities exist.
 - **Optional auto humidity boost:** enable toggle and helper tiles when those helpers exist.
@@ -118,7 +118,8 @@ New entity roles in 1.1.0:
 
 | Group | Roles |
 |---|---|
-| Alarms | `filter_warning`, `error_relay`, `cell_freeze_alarm`, `fault_code` |
+| Alarms | `filter_warning`, `error_relay`, `fault_code` |
+| Protection | `cell_freeze_alarm` (heat-exchanger defrost; protection mode, not an alarm) |
 | Built-in boost | `boost_remaining` |
 | Unit setpoints (sensor tiles only) | `bypass_setpoint`, `preheat_setpoint`, `defrost_setpoint`, `defrost_hysteresis`, `post_heating_target`, `maximum_fan_speed` |
 | Shower package | `shower_boost`, `shower_timer`, `shower_active`, `shower_cancel` |
@@ -268,7 +269,7 @@ Status LEDs appear only for roles that exist:
 - **Post-heating** and **Pre-heating**
 - **Summer mode**
 - **Service** (service needed or a filter warning)
-- **Alarm** (filter warning, error relay, cell freeze alarm, or fault code > 0)
+- **Alarm** (filter warning, error relay, or fault code > 0). Heat-exchanger defrost is shown separately as a protection mode, not as an alarm.
 - **CO₂** and **humidity**, when you map those sensors
 
 The LCD shows fan speed with adjacent −/+ controls. On vallox2mqtt those call `climate.set_fan_mode` with string modes `"1"` to `"8"`, bounded by the advertised `fan_modes` and `maximum_fan_speed`; sparse advertised modes are stepped through in order. The secondary readout starts at outdoor temperature; ▲/▼ cycle locally through the four duct temperatures, heat recovery, built-in boost time and the fault code when those exist. Core Vallox can show a fan percentage, but hides +/− because its percentages and profiles do not map to discrete Digit SE levels.
@@ -355,7 +356,8 @@ Windows reports reduced motion when **Animation effects** or **Animate controls 
 | Four ducts / LCD | `outdoor`, `supply`, `extract`, `exhaust` |
 | Heat recovery | `efficiency`, otherwise the guarded extract-side estimate, clamped 0–100%, only if extract minus outdoor ≥ 4 K |
 | Fans / heaters / bypass | `motor_in`, `motor_out`, `front_heating`, `post_heating`, `summer_mode` |
-| Service / alarms | `service_needed`, `filter_warning`, `error_relay`, `cell_freeze_alarm`, `fault_code` > 0 (0 / unknown / unavailable stay a neutral "No fault", not red) |
+| Service / alarms | `service_needed`, `filter_warning`, `error_relay`, `fault_code` > 0 (0 / unknown / unavailable stay a neutral "No fault", not red) |
+| Protection | `cell_freeze_alarm` (heat-exchanger defrost: the supply fan pauses; not a fault) |
 | Built-in boost | `boost_switch`, `boost_remaining` (minutes) |
 | Optional indicators / shower | `co2`, `humidity`, `humidity_2`, `shower_boost`, `shower_active`, `shower_timer` |
 
@@ -422,7 +424,8 @@ Typical entity ids on a Digit SE / ValloPlus SE unit (prefix may differ):
 | Temperatures | `sensor.ventilation_outside_temperature`, `_incoming_temperature`, `_inside_temperature`, `_exhaust_temperature` |
 | Motors / heaters | `binary_sensor.ventilation_motor_in`, `_motor_out`, `_front_heating`, `_post_heating` |
 | Modes / service | `binary_sensor.ventilation` (status), `_summer_mode`, `_service_needed`, `sensor.ventilation_service_counter` |
-| Alarms | `binary_sensor.ventilation_filter_warning`, `_error_relay`, `_cell_freeze_alarm`, `sensor.ventilation_fault_code` |
+| Alarms | `binary_sensor.ventilation_filter_warning`, `_error_relay`, `sensor.ventilation_fault_code` |
+| Protection | `binary_sensor.ventilation_cell_freeze_alarm` (heat-exchanger defrost) |
 | Setpoints | `sensor.ventilation_bypass_setpoint`, `_preheat_setpoint`, `_defrost_setpoint`, `_defrost_hysteresis`, `_post_heating_target`, `_maximum_fan_speed` |
 | Optional package | `script.vallox_shower_boost`, `timer.vallox_shower_boost`, `input_boolean.vallox_shower_boost_active`, `script.vallox_shower_boost_cancel`, `input_boolean.vallox_auto_humidity_boost`, and the related `input_number` / cooldown timer helpers |
 
@@ -435,7 +438,7 @@ On a typical vallox2mqtt Digit SE / ValloPlus SE bus:
 - No power-off write path from the climate entity (power indicator is read-only in the graphic).
 - No measured airflow or electrical power.
 - No bypass flap position sensor (summer mode is the available proxy).
-- No separate defrost signal beyond freeze-alarm / setpoints.
+- Heat-exchanger defrost (`cell_freeze_alarm`) is a protection mode from the unit's alarm byte, not a fault. The supply fan pauses when exhaust air after the cell reaches the Frostschutz setpoint.
 - Built-in boost can be turned **on** from HA, but not cancelled (vallox2mqtt limitation).
 - No unit CO₂ or humidity on the bus; those indicators appear only if you map external sensors.
 - Heat-recovery estimate uses extract and exhaust air. Supply air can read low when the bypass is open (summer mode) or after defrost cycles — treat the number as a trend, not a lab value.

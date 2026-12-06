@@ -45,9 +45,6 @@
             - condition: "state"
               entity: "binary_sensor.ventilation_error_relay"
               state: "on"
-            - condition: "state"
-              entity: "binary_sensor.ventilation_cell_freeze_alarm"
-              state: "on"
             - condition: "numeric_state"
               entity: "sensor.ventilation_fault_code"
               above: 0
@@ -238,6 +235,17 @@
       icon: "mdi:timer-lock-outline"
       name: "Humidity boost cooldown"
     - type: "heading"
+      heading: "Protection"
+      heading_style: "subtitle"
+      icon: "mdi:snowflake-thermometer"
+    - type: "tile"
+      entity: "binary_sensor.ventilation_cell_freeze_alarm"
+      grid_options:
+        columns: 6
+      icon: "mdi:snowflake-thermometer"
+      color: "light-blue"
+      name: "Heat exchanger defrost"
+    - type: "heading"
       heading: "Alarms"
       heading_style: "subtitle"
       icon: "mdi:alert"
@@ -255,13 +263,6 @@
       icon: "mdi:alert-circle-outline"
       color: "red"
       name: "Error relay"
-    - type: "tile"
-      entity: "binary_sensor.ventilation_cell_freeze_alarm"
-      grid_options:
-        columns: 6
-      icon: "mdi:alert-circle-outline"
-      color: "red"
-      name: "Cell freeze alarm"
     - type: "tile"
       entity: "sensor.ventilation_fault_code"
       grid_options:
