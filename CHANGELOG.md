@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## 1.3.2
+
 - While the built-in Boost is running, the controller and exchanger fan display show the boost level with a marker (`8 (Boost)` / `8 (Stoßlüftung)`), using the configured maximum fan speed rather than the stored `fan_mode`. A fireplace switch shows `Fireplace` / `Kamin` instead.
 - The Boost button (not Shower) asks for confirmation before starting or stopping. The start dialog explains that the unit can't cancel Boost; the stop dialog explains that only the previous fan level is restored and the unit timer may keep running. English and German strings; Escape or Cancel does nothing. In Home Assistant the dialog uses `cardHelpers.showConfirmationDialog`; offline previews use a matching `<dialog>`.
+- Recapture the official README looping GIFs so the sample shows `8 (Boost)` rather than the stored `3 / 8`.
 
 ## 1.3.1
 
