@@ -8,7 +8,7 @@
  *   - vallox (Home Assistant core, Vallox MV units over the network)
  * Built-in cards plus original inline SVG graphics. MIT licensed.
  */
-const VALLOX_DASHBOARD_VERSION = "1.3.0";
+const VALLOX_DASHBOARD_VERSION = "1.3.1";
 
 const TEXT = {
   en: {
