@@ -268,6 +268,7 @@ Status LEDs appear only for roles that exist:
 
 - **Power** (read-only; from the unit status entity, otherwise climate or fan)
 - **Post-heating** and **Pre-heating**
+- **Defrost** / **Abtauung** (heat-exchanger defrost: a protection mode, light blue when active, never an alarm), right after Pre-heating when the unit exposes `cell_freeze_alarm`
 - **Summer mode**
 - **Service** (service needed or a filter warning)
 - **Alarm** (filter warning, error relay, or fault code > 0). Heat-exchanger defrost is shown separately as a protection mode, not as an alarm.

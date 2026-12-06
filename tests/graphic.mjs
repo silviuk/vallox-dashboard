@@ -6,7 +6,7 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   // Only these semantic accent declarations may contain non-neutral hex colours.
   const neutralCss = css
     .replace(/--(?:cold|warm):#[0-9a-f]{3,8}\b/gi, "")
-    .replace(/var\(--(?:state-active-color|error-color|primary-color),#[0-9a-f]{3,8}\)/gi, "");
+    .replace(/var\(--(?:state-active-color|error-color|primary-color|info-color),#[0-9a-f]{3,8}\)/gi, "");
   const tinted = [...neutralCss.matchAll(/#([0-9a-f]{3,8})\b/gi)].filter(([, hex]) => {
     const rgb = hex.length <= 4 ? hex.slice(0, 3).split("") : hex.slice(0, 6).match(/../g);
     return !rgb.every(channel => channel.toLowerCase() === rgb[0].toLowerCase());
@@ -151,11 +151,11 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   check(crossing.includes('M186 284l8 -12 8 24 8 -24 8 24 8 -24 8 12') && crossing.includes('M456 280l8 -12 8 24 8 -24 8 24 8 -24 8 12'), "1.2.1 zigzag heaters intersect the supply inlet/outlet lanes");
   for (const role of ["outdoor","extract","supply","exhaust"]) check(crossing.includes('data-temperature="' + role + '"'), role + ": temperature belongs to its numbered duct");
   const actionRects = [...controller.matchAll(/data-action="(boost|heat|shower)"[^]*?<rect[^>]*x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"/g)];
-  check(actionRects.length === 3 && actionRects.every((r) => r[3] === "370" && Number(r[5]) * 294 / 600 >= 40)
+  check(actionRects.length === 3 && new Set(actionRects.map((r) => r[3])).size === 1 && actionRects.every((r) => Number(r[5]) * 294 / 600 >= 40)
     && new Set(actionRects.map((r) => r[2])).size === 3
     && !vm.runInContext("GRAPHIC_CSS", context).includes('.actions [data-action='),
     "three actions share one row with at least 40 px tap height at a 320 px viewport");
-  check(controller.includes('class="body" x="24" y="24" width="552" height="452" rx="24"')
+  check(controller.includes('class="body" x="24" y="24" width="552" height="486" rx="24"')
     && controller.includes('class="strip"') && controller.includes('class="lcd"')
     && [...controller.matchAll(/<rect class="button"[^>]*rx="([^"]+)"/g)].every(r => r[1] === "12")
     && !/housing|bezel|recessed-lcd|linearGradient/.test(controller)
@@ -164,7 +164,7 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   check(crossing.includes('class="body unit-casing" x="36" y="194" width="528" height="426" rx="24"')
     && (crossing.match(/<circle class="body" r="32" fill="var\(--surface\)"/g) || []).length === 2
     && !crossing.includes('class="bezel"'), "upright exchanger uses 1.2.1 rounded casing and circular fan glyphs");
-  check(controller.includes('viewBox="0 0 600 500"') && crossing.includes('viewBox="0 0 600 676"'), "SVGs retain natural proportions");
+  check(controller.includes('viewBox="0 0 600 534"') && crossing.includes('viewBox="0 0 600 676"'), "SVGs retain natural proportions");
   check(dash.views[0].strategy.style === "graphic" && dash.views[0].strategy.show.controller === false, "dashboard propagates graphic config");
   const core = JSON.parse(fs.readFileSync(new URL("fixture_core.json", import.meta.url)));
   const coreCards = api.buildSection(core, { style: "graphic" }).cards;
@@ -205,18 +205,31 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   stopped.states[roles.status].state = "on"; stopped.states[roles.motor_in].state = "off";
   check(!model(stopped).running("motor_in") && model(stopped).running("motor_out"), "each motor controls its own flow");
   const bypass = clone(); bypass.states[roles.summer_mode].state = "on"; bypass.states[roles.cell_freeze_alarm].state = "on";
-  check(render("exchanger", bypass).includes('data-bypass="open"') && render("exchanger", bypass).includes("Defrost protection"), "bypass open and defrost protection label");
+  check(render("exchanger", bypass).includes('data-bypass="open"') && !render("exchanger", bypass).includes("Defrost protection"),
+    "bypass open; the exchanger no longer carries a defrost text");
   const onlyDefrost = clone(); onlyDefrost.states[roles.cell_freeze_alarm].state = "on";
   const defrostEx = render("exchanger", onlyDefrost);
-  const alarmLed = (svg) => svg.match(/<circle[^>]*><title>Alarm<\/title><\/circle>/)?.[0] || "";
+  const ledOf = (svg, label) => svg.match(new RegExp('<circle[^>]*><title>' + label + '</title></circle>'))?.[0] || "";
+  const alarmLed = (svg) => ledOf(svg, "Alarm");
+  const defrostLed = (svg) => ledOf(svg, "Defrost");
+  const ctrlDefrost = render("controller", onlyDefrost);
   check(model(onlyDefrost).alarm === false && !defrostEx.includes('class="warning"')
-    && defrostEx.includes("Defrost protection") && !defrostEx.includes("Cell freeze")
-    && !alarmLed(render("controller", onlyDefrost)).includes("lit"),
-    "defrost protection does not raise the alarm LED or the red warning mark");
-  const deDefrost = render("exchanger", { ...onlyDefrost, locale: { language: "de" } });
-  check(deDefrost.includes("Frostschutz aktiv") && !deDefrost.includes("Frostalarm")
-    && !/Alarm|Fehler|Fault/i.test(deDefrost),
-    "German exchanger uses Frostschutz aktiv, not an alarm word");
+    && !/Defrost|Cell freeze|Frostschutz/.test(defrostEx)
+    && model(onlyDefrost).config !== undefined
+    && !alarmLed(ctrlDefrost).includes("lit") && !ctrlDefrost.includes('class="value warning"'),
+    "defrost does not raise the alarm LED or the red warning mark and writes no text under the exchanger");
+  check(defrostLed(ctrlDefrost).includes('class="led lit info"') && defrostLed(render("controller")).includes('class="led "')
+    && !defrostLed(ctrlDefrost).includes("warning"),
+    "defrost shows as an info-coloured LED when on and an unlit LED when off");
+  const ledOrder = [...ctrlDefrost.matchAll(/<circle[^>]*class="led[^"]*"[^>]*><title>([^<]*)<\/title>/g)].map((x) => x[1]);
+  check(ledOrder.indexOf("Defrost") === ledOrder.indexOf("Pre-heating") + 1 && ledOrder.indexOf("Pre-heating") >= 0,
+    "the Defrost LED sits right after the Pre-heating LED");
+  const deCtrl = render("controller", { ...onlyDefrost, locale: { language: "de" } });
+  check(ledOf(deCtrl, "Abtauung").includes("lit info") && deCtrl.includes(">Abtauung</text>") && !/Alarm|Fehler|Fault|Frostalarm/.test(deCtrl.replace(/<title>Alarm<\/title>|>Alarm<\/text>/g, "")),
+    "German controller labels the LED Abtauung without alarm wording");
+  const noDefrost = clone(); delete noDefrost.states[roles.cell_freeze_alarm];
+  check(!render("controller", noDefrost, { entities: { cell_freeze_alarm: null } }).includes("Defrost"),
+    "no Defrost LED when the unit exposes no defrost sensor");
   const summer = render("exchanger", bypass);
   check(summer.includes('data-bypass-route="supply"') && !summer.includes('data-cell-stream="supply"') && summer.includes('data-cell-stream="extract"'), "summer routes supply around core while extract keeps recovering path");
   const bypassRoute = summer.match(/data-bypass-route="supply"[^>]*d="([^"]+)"/);
@@ -244,10 +257,10 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
   check(sha(crossing) === "9c313c9dd92d0d177c1a8b5c1218ca0fb0a543fd7de66dd2300b8bb0982668a5",
     "default winter exchanger SVG is byte-identical to 1.2.8");
-  check(sha(summer) === "33696a8a8bf7e78147a15f3b9730a225336e651435003e6c99f160fadb6bdd82",
-    "open-bypass exchanger SVG matches the defrost-protection wording");
-  check(sha(render("controller")) === "c488f30e0bf7c3f771807169042b7dd2d8d72a8be51acfe8b8c1947e95a24ffb",
-    "default controller SVG is byte-identical to 1.2.8");
+  check(sha(summer) === "7a85a6e51f1cde0b3431d9ae293a7ed2082b8c536396956a721e7d114478e406",
+    "open-bypass exchanger SVG carries no defrost text");
+  check(sha(render("controller")) === "228baf88890fd619bc18608872154020322b886de20861f89850aa91123c185e",
+    "default controller SVG: 1.2.8 layout plus the Defrost LED row");
   const faultSvg = (h, n = 0) => {
     const m0 = model(h);
     const i = m0.readouts.findIndex((r) => r[0] === m0.t.fault_code);

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show heat-exchanger defrost as a **Defrost** / **Abtauung** status LED right after Pre-heating on the controller, in the same LED style, light blue when on and never red. The "Defrost protection" text under the exchanger drawing is gone. The controller grows by one LED row (34 px) when the unit has a defrost sensor.
+
 ## 1.2.11
 
 - Colour the fault code as an error only when the code is greater than 0. On the Alarms tile and on the controller readout, 0, unknown, unavailable and empty stay in the normal text colour; the controller shows "No fault" / "Kein Fehler" when the code is 0. The alarm banner, alarm LED and exchanger warning mark were already limited to a real fault and are unchanged.
