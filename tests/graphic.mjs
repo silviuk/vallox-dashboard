@@ -315,7 +315,7 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
 
   const right = render("exchanger", hass, { exchanger: preset });
   check([...right.matchAll(/data-port="(\d)"/g)].map((p) => p[1]).join("") === "4321"
-    && [...right.matchAll(/data-duct="(\w+)" data-port="\d"><path class="duct" d="M(\d+)/g)].map((p) => p[1] + (Number(p[2]) + 22)).join() === "exhaust80,supply210,extract370,outdoor510",
+    && [...right.matchAll(/data-duct="(\w+)" data-port="\d"><path class="duct" d="M(\d+)/g)].map((p) => p[1] + (Number(p[2]) + 22)).join() === "exhaust80,supply250,extract350,outdoor520",
     "outdoor_right: ducts run exhaust, supply, extract, outdoor with outdoor rightmost");
   check(['exhaust', 'supply', 'extract', 'outdoor'].every((r) => right.includes('data-temperature="' + r + '"')) && /data-temperature="outdoor"[^]*?↓/.test(right)
     && /data-temperature="supply"[^]*?↑/.test(right) && /data-temperature="extract"[^]*?↓/.test(right) && /data-temperature="exhaust"[^]*?↑/.test(right),
@@ -323,32 +323,31 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   check(right.includes('d="M300 288L400 372V456L300 540L200 456V372Z"')
     && crossing.includes('d="M300 288L400 372V456L300 540L200 456V372Z"'),
     "outdoor_right keeps the default upright cell (vertices at top and bottom)");
-  check(right.includes('d="M510 194V300H400L350 330"') && right.includes('d="M370 194V270H250V330"') && right.includes('d="M250 498H150V300H210V194"')
-    && right.includes('d="M350 498V584H80V194"') && right.includes('d="M250 330L350 498"') && right.includes('d="M350 330L250 498"')
-    && crossing.includes('d="M250 330L350 498"') && crossing.includes('d="M350 330L250 498"'),
-    "outdoor_right: lanes meet the same face midpoints as the default, as a left-right mirror, with straight exterior runs");
+  check(right.includes('d="M520 194V498H350"') && right.includes('d="M350 194V330"') && right.includes('d="M250 330V194"')
+    && right.includes('d="M250 498H80V194"') && right.includes('d="M350 330L250 498"') && right.includes('d="M350 498L250 330"'),
+    "outdoor_right: extract drops into the upper-right face, outdoor enters the lower-right face, both diagonals cross at the cell centre");
   check(crossings(right) === 0 && crossings(crossing) === 0, "outdoor_right and default winter lanes never cross outside the cell");
   check(right.includes('data-filter="F7" data-on-stream="supply"') && right.includes('data-filter="G3" data-on-stream="extract"')
-    && onPath(right, "outdoor", 510, 236) && onPath(right, "extract", 370, 236),
+    && onPath(right, "outdoor", 520, 240) && onPath(right, "extract", 350, 240),
     "outdoor_right: F7 stays on the outdoor/supply side and G3 on the extract lane");
-  check(right.includes('data-fan="motor_in" data-on-stream="supply" transform="translate(510 298)"') && onPath(right, "outdoor", 510, 298)
-    && right.includes('data-fan="motor_out" data-on-stream="extract" transform="translate(80 500)"') && onPath(right, "exhaust", 80, 500),
-    "outdoor_right: supply fan sits before the cell, extract fan after the cell on the exhaust lane");
-  check(right.includes('d="M450 279l-10 7 20 7 -20 7 20 7 -20 7 10 7"') && onPath(right, "outdoor", 450, 300)
+  check(right.includes('data-fan="motor_in" data-on-stream="supply" transform="translate(520 414)"') && onPath(right, "outdoor", 520, 414)
+    && right.includes('data-fan="motor_out" data-on-stream="extract" transform="translate(80 414)"') && onPath(right, "exhaust", 80, 414),
+    "outdoor_right: supply fan sits before the cell, extract fan after the cell, mirrored on the outer lanes");
+  check(onPath(right, "outdoor", 520, 472) && right.includes('data-heater="front_heating"')
     && !right.includes('data-heater="post_heating"'),
     "outdoor_right preset: pre-heater on the outdoor lane before the cell, no post-heater");
   const after = render("exchanger", hass, { exchanger: { layout: "outdoor_right", supply_fan: "after_cell" } });
-  check(after.includes('translate(150 420)') && !after.includes('translate(510 298)') && after.includes('data-heater="post_heating"')
+  check(after.includes('translate(250 250)') && !after.includes('translate(520 414)') && after.includes('data-heater="post_heating"')
     && crossings(after) === 0, "outdoor_right with supply_fan: after_cell puts the fan on the supply lane and keeps the post-heater");
-  check(right.includes('x="412" y="486" width="112" height="54"') && right.includes('aria-label="Heat recovery"')
-    && right.includes('cx="420" cy="560"'), "outdoor_right: recovery badge and bypass flap clear of the exhaust lane");
+  check(right.includes('x="244" y="552" width="112" height="54"') && right.includes('aria-label="Heat recovery"')
+    && right.includes('cx="410" cy="574"'), "outdoor_right: recovery badge and bypass flap sit in the default positions under the cell");
   const rightSummer = render("exchanger", bypass, { exchanger: preset });
   check(rightSummer.includes('data-bypass="open"') && rightSummer.includes('data-bypass-route="supply"')
-    && rightSummer.includes('d="M510 194V300H430"') && rightSummer.includes('d="M430 300V560H150"') && rightSummer.includes('d="M150 560V300H210V194"')
+    && rightSummer.includes('d="M520 194V574"') && rightSummer.includes('d="M520 574H150V330"') && rightSummer.includes('d="M150 330H250V194"')
     && rightSummer.includes('data-cell-stream="extract"') && !rightSummer.includes('data-cell-stream="supply"')
     && !rightSummer.includes('aria-label="Heat recovery"') && crossings(rightSummer) === 1,
-    "outdoor_right bypass: lane runs around the cell and crosses the exhaust lane exactly once");
-  const sx = segmentsOf("M430 300V560H150"), ex = segmentsOf("M350 498V584H80V194");
+    "outdoor_right bypass: lane runs under the cell and crosses the exhaust lane exactly once");
+  const sx = segmentsOf("M520 574H150V330"), ex = segmentsOf("M250 498H80V194");
   check(sx.some((a) => ex.some((b) => cross(a, b) && (a[0] === a[2]) !== (b[0] === b[2]))), "bypass crossing is a right angle");
   const allOff = clone(); allOff.states[roles.status].state = "off";
   const rightStopped = render("exchanger", allOff, { exchanger: preset });

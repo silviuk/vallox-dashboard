@@ -619,8 +619,8 @@ function renderExchangerSvg(m) {
   const cell = "M300 288L400 372V456L300 540L200 456V372Z";
   let content = svgText(32, 38, g.exchanger, "title") + svgText(32, 66, m.unit.name, "muted")
     + '<rect class="body unit-casing" x="36" y="194" width="528" height="426" rx="24"/>'
-    + '<defs><linearGradient id="extract-gradient" gradientUnits="userSpaceOnUse" x1="' + (alt ? 250 : 350) + '" y1="330" x2="' + (alt ? 350 : 250) + '" y2="498"><stop stop-color="var(--warm)"/><stop offset="1" stop-color="var(--cold)"/></linearGradient>'
-    + '<linearGradient id="supply-gradient" gradientUnits="userSpaceOnUse" x1="' + (alt ? 350 : 250) + '" y1="330" x2="' + (alt ? 250 : 350) + '" y2="498"><stop stop-color="var(--cold)"/><stop offset="1" stop-color="var(--warm)"/></linearGradient>'
+    + '<defs><linearGradient id="extract-gradient" gradientUnits="userSpaceOnUse" x1="350" y1="330" x2="250" y2="498"><stop stop-color="var(--warm)"/><stop offset="1" stop-color="var(--cold)"/></linearGradient>'
+    + '<linearGradient id="supply-gradient" gradientUnits="userSpaceOnUse" x1="' + (alt ? 350 : 250) + '" y1="' + (alt ? 498 : 330) + '" x2="' + (alt ? 250 : 350) + '" y2="' + (alt ? 330 : 498) + '"><stop stop-color="var(--cold)"/><stop offset="1" stop-color="var(--warm)"/></linearGradient>'
     + (m.animate ? "" : '<marker id="flow-arrow-cold" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="var(--cold)"/></marker><marker id="flow-arrow-warm" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="var(--warm)"/></marker>')
     + '</defs>'
     + '<path data-component="cell" class="cell" d="' + cell + '"/>';
@@ -633,17 +633,16 @@ function renderExchangerSvg(m) {
       + (cue ? ' marker-end="url(#flow-arrow-' + color + ')"' : "") + ' d="' + path + '"/></g>';
   };
   if (alt) {
-    // Same upright cell as the default (point at top and bottom, face midpoints 250/350, 330/498).
-    // Streams are a left-right mirror of the default X: each lane meets a face from above or
-    // below with a short diagonal or a vertical, and exterior runs are only vertical or horizontal.
-    // The open bypass still crosses the exhaust lane once, at a right angle.
-    content += stream("outdoor", bypass ? "M510 194V300H430" : "M510 194V300H400L350 330", "cold", "motor_in")
-      + stream("extract", "M370 194V270H250V330", "warm", "motor_out")
-      + stream("supply", bypass ? "M150 560V300H210V194" : "M250 498H150V300H210V194", bypass ? "cold" : "warm", "motor_in")
-      + stream("exhaust", "M350 498V584H80V194", "cold", "motor_out")
-      + stream("extract", "M250 330L350 498", "", "motor_out", true);
-    if (bypass) content += stream("supply", "M430 300V560H150", "cold", "motor_in", false, 'data-bypass-route="supply"');
-    else content += stream("supply", "M350 330L250 498", "", "motor_in", true);
+    // Point-symmetric (180°) routing around the same upright cell. Ports 3 and 2 sit at x=250
+    // and 350, directly above the upper-left and upper-right face midpoints, so those runs
+    // are vertical. The outer lanes at x=80 and x=520 are mirrors. Lines cross only in the cell.
+    content += stream("outdoor", bypass ? "M520 194V574" : "M520 194V498H350", "cold", "motor_in")
+      + stream("extract", "M350 194V330", "warm", "motor_out")
+      + stream("supply", bypass ? "M150 330H250V194" : "M250 330V194", bypass ? "cold" : "warm", "motor_in")
+      + stream("exhaust", "M250 498H80V194", "cold", "motor_out")
+      + stream("extract", "M350 330L250 498", "", "motor_out", true);
+    if (bypass) content += stream("supply", "M520 574H150V330", "cold", "motor_in", false, 'data-bypass-route="supply"');
+    else content += stream("supply", "M350 498L250 330", "", "motor_in", true);
   } else {
   // Separate exterior lanes; every component is centred on its own continuous stream.
   content += stream("outdoor", bypass ? "M210 194V300H170" : "M210 194V300L250 330", "cold", "motor_in")
@@ -656,7 +655,7 @@ function renderExchangerSvg(m) {
     content += stream("supply", "M170 300V574H480", "cold", "motor_in", false, 'data-bypass-route="supply"');
   } else content += stream("supply", "M250 330L350 498", "", "motor_in", true);
   }
-  const ducts = alt ? [["exhaust",4,80,false],["supply",3,210,false],["extract",2,370,true],["outdoor",1,510,true]]
+  const ducts = alt ? [["exhaust",4,80,false],["supply",3,250,false],["extract",2,350,true],["outdoor",1,520,true]]
     : [["exhaust",4,80,false],["outdoor",1,210,true],["extract",2,370,true],["supply",3,510,false]];
   for (const [role, number, x, incoming] of ducts) {
     content += '<g data-duct="' + role + '" data-port="' + number + '"><path class="duct" d="M' + (x-22) + ' 174v26a22 8 0 0 0 44 0v-26"/>'
@@ -670,27 +669,21 @@ function renderExchangerSvg(m) {
     for (let i=-22;i<28;i+=10) f += '<path class="fin" d="M' + (x+i) + ' ' + (y-13) + 'l-5 13 5 13"/>';
     return f + (labelLeft ? svgText(x-40,y+6,name,"component","end") : svgText(x+40,y+6,name,"component")) + '</g>';
   };
-  if (e.outdoor) content += alt ? filter("F7",510,236,"supply",true) : filter("F7",210,240,"supply");
-  if (e.extract) content += filter("G3",370,alt ? 236 : 240,"extract");
+  if (e.outdoor) content += alt ? filter("F7",520,240,"supply",true) : filter("F7",210,240,"supply");
+  if (e.extract) content += filter("G3",alt ? 350 : 370,240,"extract");
   const fan = (role, x, y, streamName) => !e[role] ? "" : '<g data-fan="' + role + '" data-on-stream="' + streamName + '" transform="translate(' + x + ' ' + y + ')"><circle class="body" r="32" fill="var(--surface)"/>'
     + '<g data-motor="' + role + '" class="' + (m.running(role) ? (m.animate ? "spin" : "") : "stopped") + '"><path fill="var(--muted)" d="M0 0C-24-28 22-30 4-4C40-9 24 30 2 5C-10 40-38 6-5 0Z"/></g><circle r="4" fill="var(--surface)"/></g>';
-  content += (alt ? fan("motor_in",...(fanBefore ? [510,298] : [150,420]),"supply") + fan("motor_out",80,500,"extract")
+  content += (alt ? fan("motor_in",...(fanBefore ? [520,414] : [250,250]),"supply") + fan("motor_out",80,414,"extract")
     : fan("motor_in",480,390,"supply") + fan("motor_out",110,498,"extract"))
     + '<path class="cell-outline" d="' + cell + '"/>';
   const heater = (role, x, y) => !e[role] ? "" : '<g data-on-stream="supply"><title>' + escapeGraphic(t[role]) + '</title><path data-heater="' + role + '" class="heater ' + (m.on(role) ? 'hot' : '') + '" d="M' + (x-24) + ' ' + y + 'l8 -12 8 24 8 -24 8 24 8 -24 8 12"/></g>';
-  const heaterV = (role, x, y) => !e[role] ? "" : '<g data-on-stream="supply"><title>' + escapeGraphic(t[role]) + '</title><path data-heater="' + role + '" class="heater ' + (m.on(role) ? 'hot' : '') + '" d="M' + x + ' ' + (y-21) + 'l-10 7 20 7 -20 7 20 7 -20 7 10 7"/></g>';
   const postHeater = (x, y) => opts.post_heater ? heater("post_heating", x, y) : "";
-  content += alt ? heaterV("front_heating",450,300) + postHeater(150,360)
+  content += alt ? heater("front_heating",520,472) + postHeater(250,300)
     : heater("front_heating",210,284) + postHeater(480,280);
-  if (!bypass && (e.efficiency || [e.outdoor,e.extract,e.exhaust].every(Boolean))) content += (alt
-      ? '<g aria-label="' + escapeGraphic(t.efficiency) + '"><rect class="cell" x="412" y="486" width="112" height="54" rx="10"/>'
-        + g.recovery_label.map((label,i) => svgText(468,450+i*22,label,"recovery-label","middle")).join("")
-        + svgText(468,521,m.efficiency === null ? "—" : Math.round(m.efficiency)+" %","value","middle")
-      : '<g aria-label="' + escapeGraphic(t.efficiency) + '"><rect class="cell" x="244" y="552" width="112" height="54" rx="10"/>'
-        + g.recovery_label.map((label,i) => svgText(234,572+i*22,label,"recovery-label","end")).join("")
-        + svgText(300,587,m.efficiency === null ? "—" : Math.round(m.efficiency)+" %","value","middle")) + '</g>';
-  const flapX = alt ? 420 : 410, flapY = alt ? 560 : 574;
-  if (e.summer_mode) content += '<g data-bypass="' + (bypass ? 'open' : 'closed') + '"><circle class="led" cx="' + flapX + '" cy="' + flapY + '" r="5"/><path class="heater ' + (bypass ? 'hot' : '') + '" d="' + (bypass ? 'M' + flapX + ' ' + flapY + 'l22 -20' : 'M' + flapX + ' ' + flapY + 'h28') + '"/></g>'
+  if (!bypass && (e.efficiency || [e.outdoor,e.extract,e.exhaust].every(Boolean))) content += '<g aria-label="' + escapeGraphic(t.efficiency) + '"><rect class="cell" x="244" y="552" width="112" height="54" rx="10"/>'
+    + g.recovery_label.map((label,i) => svgText(234,572+i*22,label,"recovery-label","end")).join("")
+    + svgText(300,587,m.efficiency === null ? "—" : Math.round(m.efficiency)+" %","value","middle") + '</g>';
+  if (e.summer_mode) content += '<g data-bypass="' + (bypass ? 'open' : 'closed') + '"><circle class="led" cx="410" cy="574" r="5"/><path class="heater ' + (bypass ? 'hot' : '') + '" d="' + (bypass ? 'M410 574l22 -20' : 'M410 574h28') + '"/></g>'
     + svgText(bypass ? 300 : 456,608,m.value("summer_mode") === null ? g.bypass + " —" : bypass ? g.bypass_open : g.bypass_closed,"muted","middle");
   if (m.config.show_status !== false) {
     if (e.climate || e.fan_speed || e.fan) content += '<g aria-label="' + escapeGraphic(t.fan_speed) + '">' + svgText(32,655,(e.climate ? (m.level ?? "—")+" / "+m.max : m.fanPercentage ?? m.formatted("fan_speed"," %")),"muted") + '</g>';

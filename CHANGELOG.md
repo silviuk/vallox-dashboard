@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- In `layout: outdoor_right`, keep the default upright heat-exchanger cell (vertices at the top and bottom) and route the flows as a left-right mirror of the default: both streams meet the same face midpoints, approaching from above with straight vertical and horizontal exterior runs, so the crossing inside the cell stays symmetric. The previous routing entered the cell from the side and made the hexagon look rotated. The default drawing is unchanged.
+- In `layout: outdoor_right`, keep the default upright heat-exchanger cell and use a point-symmetric (180°) routing: port 3 sits above the upper-left face and port 2 above the upper-right face, so those runs are vertical. Extract enters the upper-right face, crosses to the lower-left, and goes left and up to exhaust. Outdoor air goes down the right lane (F7, supply fan, pre-heater), into the lower-right face, and out of the upper-left face up to supply. The two diagonals cross at the cell centre; lines cross only inside the cell. The default drawing is unchanged.
 
 
 ## 1.2.9
