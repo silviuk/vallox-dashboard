@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.2.10
 
 - In `layout: outdoor_right`, keep the default upright heat-exchanger cell and use a point-symmetric (180°) routing: port 3 sits above the upper-left face and port 2 above the upper-right face, so those runs are vertical. Extract enters the upper-right face, crosses to the lower-left, and goes left and up to exhaust. Outdoor air goes down the right lane (F7, supply fan, pre-heater), into the lower-right face, and out of the upper-left face up to supply. The two diagonals cross at the cell centre; lines cross only inside the cell. The default drawing is unchanged.
+- Preserve the 1.2.9 look and behaviour when `exchanger` is omitted, and keep the 1.2.9 `exchanger` options (`layout`, `supply_fan`, `post_heater`) and the disabled Post-heating button.
 
 
 ## 1.2.9
