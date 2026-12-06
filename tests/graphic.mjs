@@ -205,7 +205,18 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   stopped.states[roles.status].state = "on"; stopped.states[roles.motor_in].state = "off";
   check(!model(stopped).running("motor_in") && model(stopped).running("motor_out"), "each motor controls its own flow");
   const bypass = clone(); bypass.states[roles.summer_mode].state = "on"; bypass.states[roles.cell_freeze_alarm].state = "on";
-  check(render("exchanger", bypass).includes('data-bypass="open"') && render("exchanger", bypass).includes("Cell freeze"), "bypass and freeze alarm highlights");
+  check(render("exchanger", bypass).includes('data-bypass="open"') && render("exchanger", bypass).includes("Defrost protection"), "bypass open and defrost protection label");
+  const onlyDefrost = clone(); onlyDefrost.states[roles.cell_freeze_alarm].state = "on";
+  const defrostEx = render("exchanger", onlyDefrost);
+  const alarmLed = (svg) => svg.match(/<circle[^>]*><title>Alarm<\/title><\/circle>/)?.[0] || "";
+  check(model(onlyDefrost).alarm === false && !defrostEx.includes('class="warning"')
+    && defrostEx.includes("Defrost protection") && !defrostEx.includes("Cell freeze")
+    && !alarmLed(render("controller", onlyDefrost)).includes("lit"),
+    "defrost protection does not raise the alarm LED or the red warning mark");
+  const deDefrost = render("exchanger", { ...onlyDefrost, locale: { language: "de" } });
+  check(deDefrost.includes("Frostschutz aktiv") && !deDefrost.includes("Frostalarm")
+    && !/Alarm|Fehler|Fault/i.test(deDefrost),
+    "German exchanger uses Frostschutz aktiv, not an alarm word");
   const summer = render("exchanger", bypass);
   check(summer.includes('data-bypass-route="supply"') && !summer.includes('data-cell-stream="supply"') && summer.includes('data-cell-stream="extract"'), "summer routes supply around core while extract keeps recovering path");
   const bypassRoute = summer.match(/data-bypass-route="supply"[^>]*d="([^"]+)"/);
@@ -231,10 +242,38 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
 
   // ---- Exchanger layout options (exchanger.layout / supply_fan / post_heater) ----
   const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
-  check(sha(crossing) === "9c313c9dd92d0d177c1a8b5c1218ca0fb0a543fd7de66dd2300b8bb0982668a5" && sha(summer) === "6d4a5442d0166456182a0d82f956522987f2076edbf6968877461a68526d57ca",
-    "default exchanger SVG (closed and open bypass) is byte-identical to 1.2.8");
+  check(sha(crossing) === "9c313c9dd92d0d177c1a8b5c1218ca0fb0a543fd7de66dd2300b8bb0982668a5",
+    "default winter exchanger SVG is byte-identical to 1.2.8");
+  check(sha(summer) === "33696a8a8bf7e78147a15f3b9730a225336e651435003e6c99f160fadb6bdd82",
+    "open-bypass exchanger SVG matches the defrost-protection wording");
   check(sha(render("controller")) === "c488f30e0bf7c3f771807169042b7dd2d8d72a8be51acfe8b8c1947e95a24ffb",
     "default controller SVG is byte-identical to 1.2.8");
+  const faultSvg = (h, n = 0) => {
+    const m0 = model(h);
+    const i = m0.readouts.findIndex((r) => r[0] === m0.t.fault_code);
+    return api.renderControllerSvg(api.graphicModel(h, {}, i));
+  };
+  const zeroFault = faultSvg(hass);
+  check(zeroFault.includes(">No fault</text>") && zeroFault.includes('class="value" text-anchor="start">No fault</text>')
+    && !zeroFault.includes('class="value warning"') && !/class="value[^"]*warning/.test(zeroFault)
+    && model().alarm === false && !render("exchanger").includes('class="warning"'),
+    "controller shows No fault in the normal value colour when the code is 0; alarm LED stays off");
+  const raised = clone(); raised.states[roles.fault_code].state = "5";
+  const raisedSvg = faultSvg(raised);
+  check(raisedSvg.includes('class="value warning" text-anchor="start">5</text>') && !raisedSvg.includes("No fault")
+    && model(raised).alarm === true && render("exchanger", raised).includes('class="warning"'),
+    "a non-zero fault code is error-coloured on the controller and lights the alarm mark");
+  for (const empty of ["unavailable", "unknown", ""]) {
+    const blank = clone(); blank.states[roles.fault_code].state = empty;
+    const svg = faultSvg(blank);
+    check(svg.includes('class="value" text-anchor="start">—</text>') && !svg.includes('class="value warning"')
+      && model(blank).alarm === false,
+      "unavailable/unknown/empty fault code stays a neutral dash, not an alarm (" + (empty || "empty") + ")");
+  }
+  const deZero = faultSvg({ ...hass, locale: { language: "de" } });
+  check(deZero.includes(">Kein Fehler</text>") && deZero.includes('class="value" text-anchor="start">Kein Fehler</text>')
+    && !deZero.includes('class="value warning"'),
+    "German controller uses Kein Fehler in the normal value colour at code 0");
   check(render("exchanger", hass, { exchanger: { layout: "standard", supply_fan: "before_cell" } }) === crossing
     && render("exchanger", hass, { exchanger: {} }) === crossing && render("exchanger", hass, { exchanger: { post_heater: true } }) === crossing,
     "explicit standard layout, empty options and post_heater: true leave the default drawing unchanged; supply_fan is ignored in standard");
@@ -249,33 +288,47 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const postLed = (svg) => /<circle[^>]*class="led[^"]*"[^>]*><title>(?:Post-heating|Nachheizung)<\/title><\/circle>/.test(svg);
   const noPostCtrl = render("controller", postOn, { exchanger: { post_heater: false } });
   const heatBtn = (svg) => svg.match(/<g role="button"[^>]*data-action="heat"[^>]*>[\s\S]*?<\/g>/)?.[0] || "";
+  const slotBtn = (svg) => svg.match(/<g role="button"[^>]*data-action="shower_slot"[^>]*>[\s\S]*?<\/g>/)?.[0] || "";
   check(!postLed(noPostCtrl) && postLed(render("controller", postOn)),
     "post_heater: false also drops the post-heating LED from the controller");
-  check(heatBtn(noPostCtrl).includes("aria-disabled=\"true\"") && heatBtn(noPostCtrl).includes("tabindex=\"-1\"")
-    && heatBtn(noPostCtrl).includes("<title>No post-heater is fitted</title>")
-    && heatBtn(noPostCtrl).includes(">Post-heating</text>") && heatBtn(noPostCtrl).includes('aria-label="Post-heating"')
-    && !heatBtn(noPostCtrl).includes('class="button on"') && heatBtn(noPostCtrl).includes('aria-pressed="false"')
+  check(!heatBtn(noPostCtrl) && slotBtn(noPostCtrl).includes('aria-label="Shower 30 min"')
+    && slotBtn(noPostCtrl).includes(">Shower 30 min</text>") && slotBtn(noPostCtrl).includes("aria-disabled=\"false\"")
+    && slotBtn(noPostCtrl).includes('aria-pressed="false"') && !slotBtn(noPostCtrl).includes('class="button on"')
     && heatBtn(render("controller")).includes('aria-label="Heating"') && heatBtn(render("controller")).includes("aria-disabled=\"false\""),
-    "post_heater: false keeps a disabled Post-heating button with a tooltip; default stays Heating and enabled");
+    "post_heater: false replaces Heating with a Shower 30 min button; default stays Heating and enabled");
   const noPostDe = render("controller", { ...hass, locale: { language: "de" } }, { exchanger: { post_heater: false } });
-  check(heatBtn(noPostDe).includes(">Nachheizung</text>") && heatBtn(noPostDe).includes("<title>Kein Nachheizregister eingebaut</title>")
-    && heatBtn(noPostDe).includes("aria-disabled=\"true\""),
-    "post_heater: false uses German Post-heating label and missing-heater tooltip");
+  check(!heatBtn(noPostDe) && slotBtn(noPostDe).includes(">Duschen 30 Min</text>") && slotBtn(noPostDe).includes('aria-label="Duschen 30 Min"'),
+    "post_heater: false uses German Shower 30 min label in the Heating slot");
   const heated = clone(); heated.states[roles.climate].state = "heat";
-  check(heatBtn(render("controller", heated, { exchanger: { post_heater: false } })).includes('aria-pressed="false"')
-    && !heatBtn(render("controller", heated, { exchanger: { post_heater: false } })).includes('class="button on"')
+  check(!heatBtn(render("controller", heated, { exchanger: { post_heater: false } }))
+    && slotBtn(render("controller", heated, { exchanger: { post_heater: false } })).includes('aria-pressed="false"')
     && heatBtn(render("controller", heated)).includes('aria-pressed="true"'),
-    "disabled Post-heating button stays unlit even when climate is in heat");
+    "the shower slot does not light up just because climate is in heat; default Heating still does");
+  const showerOn = clone(); showerOn.states[roles.shower_active].state = "on";
+  check(slotBtn(render("controller", showerOn, { exchanger: { post_heater: false } })).includes('aria-pressed="true"')
+    && slotBtn(render("controller", showerOn, { exchanger: { post_heater: false } })).includes('class="button on"'),
+    "Shower 30 min lights up while the shower boost is active");
+  const hiddenSlot = render("controller", hass, { exchanger: { post_heater: false, post_heater_slot: "hide" } });
+  check(!heatBtn(hiddenSlot) && !slotBtn(hiddenSlot), "post_heater_slot: hide leaves the Heating slot empty");
+  const customSlot = render("controller", hass, { exchanger: { post_heater: false, post_heater_slot: { minutes: 20, level: 7 } } });
+  check(slotBtn(customSlot).includes('aria-label="Shower 20 min"'), "post_heater_slot can pick another duration");
+  const noShower = clone(); delete noShower.states[roles.shower_boost];
+  const noShowerSvg = render("controller", noShower, { exchanger: { post_heater: false } });
+  check(!heatBtn(noShowerSvg) && !slotBtn(noShowerSvg), "without a shower script the Heating slot is hidden");
   const opts = api.graphicExchangerOptions;
   check(JSON.stringify(opts()) === '{"layout":"standard","supply_fan":"after_cell","post_heater":true}'
     && JSON.stringify(opts({ layout: "bogus", supply_fan: 3, post_heater: "no" })) === JSON.stringify(opts())
     && opts({ layout: "outdoor_right", supply_fan: "before_cell", post_heater: false }).post_heater === false,
     "exchanger options default to the current drawing and ignore invalid values outside strict mode");
-  for (const bad of [{ layout: "x" }, { supply_fan: "x" }, { post_heater: "false" }, "outdoor_right", [] ]) {
+  for (const bad of [{ layout: "x" }, { supply_fan: "x" }, { post_heater: "false" }, { post_heater_slot: "nope" }, { post_heater_slot: { minutes: 30 } }, "outdoor_right", [] ]) {
     let threw = false;
     try { new (defined["vallox-graphic-card"])().setConfig({ view: "exchanger", exchanger: bad }); } catch { threw = true; }
     check(threw, "card rejects invalid exchanger option " + JSON.stringify(bad));
   }
+  check(JSON.stringify(opts({ post_heater: false, post_heater_slot: { minutes: 30, level: 6 } }).post_heater_slot) === '{"minutes":30,"level":6}'
+    && opts({ post_heater_slot: "hide" }).post_heater_slot === "hide"
+    && !("post_heater_slot" in opts()),
+    "post_heater_slot is sanitised and omitted from the default exchanger options");
   const preset = { layout: "outdoor_right", supply_fan: "before_cell", post_heater: false };
   for (const builder of [api.buildSection, api.buildView]) {
     const result = builder(hass, { style: "graphic", exchanger: { ...preset, layout: "bogus" } });
@@ -487,9 +540,20 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   live.states[roles.climate].state = "fan_only";
   card.setConfig({ view: "controller", exchanger: { post_heater: false } }); card.hass = live;
   await card._action("heat");
-  check(calls.length === 0 && html.includes('data-action="heat"') && html.includes("aria-disabled=\"true\"")
-    && html.includes("Post-heating") && html.includes("No post-heater is fitted"),
-    "post_heater: false blocks the heat service and renders a disabled Post-heating button");
+  check(calls.length === 0 && !html.includes('data-action="heat"') && html.includes('data-action="shower_slot"')
+    && html.includes("Shower 30 min"),
+    "post_heater: false blocks the heat service and shows Shower 30 min in that slot");
+  await card._action("shower_slot");
+  check(JSON.stringify(calls.pop()) === JSON.stringify(["script", roles.shower_boost.split(".")[1], { level: 6, minutes: 30 }]),
+    "Shower 30 min calls the package script with 30 minutes at level 6");
+  card.setConfig({ view: "controller", exchanger: { post_heater: false, post_heater_slot: { minutes: 20, level: 7 } } });
+  card.hass = live; await card._action("shower_slot");
+  check(JSON.stringify(calls.pop()) === JSON.stringify(["script", roles.shower_boost.split(".")[1], { level: 7, minutes: 20 }]),
+    "post_heater_slot overrides the shower shortcut duration and level");
+  card.setConfig({ view: "controller", exchanger: { post_heater: false, post_heater_slot: "hide" } });
+  card.hass = live; await card._action("shower_slot");
+  check(calls.length === 0 && !html.includes('data-action="shower_slot"') && !html.includes('data-action="heat"'),
+    "post_heater_slot: hide calls nothing and leaves the slot empty");
   card.setConfig({ view: "controller" }); card.hass = live;
   live.states[roles.climate].attributes.hvac_modes = ["fan_only"]; card.hass = live; await card._action("heat");
   check(calls.length === 0, "unsupported heat mode cannot be called");

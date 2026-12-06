@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/silviuk/vallox-dashboard.svg)](https://github.com/silviuk/vallox-dashboard/releases)
 [![Validate](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml/badge.svg)](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml)
 
-A Lovelace UI for **Vallox ventilation units** (MVHR / heat-recovery ventilation). Current release: **1.2.10**.
+A Lovelace UI for **Vallox ventilation units** (MVHR / heat-recovery ventilation). Current release: **1.2.11**.
 
 | Light theme (desktop) | Dark theme (phone) |
 |---|---|
@@ -23,7 +23,7 @@ Supported integrations (auto-discovered):
 
 ## What you get
 
-- **Graphic dashboard (recommended, 1.2.10):** a wall-controller card (status LEDs, fan speed +/−, Boost / Heating / Shower) and an animated ValloPlus-style heat-exchanger diagram. Enable it with `style: graphic`. The `animation` option is `auto`, `on` or `off`.
+- **Graphic dashboard (recommended, 1.2.11):** a wall-controller card (status LEDs, fan speed +/−, Boost / Heating / Shower) and an animated ValloPlus-style heat-exchanger diagram. Enable it with `style: graphic`. The `animation` option is `auto`, `on` or `off`.
 - **Controls:** fan speed (vallox2mqtt modes 1–8, or core profiles and fan speed), heating mode, and the boost/fireplace switch.
 - **Air temperatures:** outdoor, supply, extract and exhaust, with colour-coded icons.
 - **Heat recovery:** the unit's efficiency sensor when present; otherwise a guarded estimate `(extract − exhaust) ÷ (extract − outdoor)`, shown only when extract minus outdoor is at least **4 K**, clamped to 0–100%.
@@ -31,7 +31,7 @@ Supported integrations (auto-discovered):
 - **Status:** supply and extract fan, pre- and post-heating, summer mode, bypass, cell state.
 - **Filter & service:** service counter or filter date, plus a warning when service is due.
 - **History:** air temperatures (48 h), indoor air (24 h) and an activity timeline (24 h).
-- **vallox2mqtt 1.2 extras (plugin 1.1.0+):** alarm tiles and a live alarm banner (filter warning, error relay, cell freeze alarm, or fault code > 0), built-in boost time remaining, and read-only unit setpoints. The raw defrost hysteresis diagnostic is excluded.
+- **vallox2mqtt 1.2 extras (plugin 1.1.0+):** alarm tiles and a live alarm banner (filter warning, error relay, or fault code > 0), a Protection tile for heat-exchanger defrost (not an alarm: the supply fan pauses to protect the cell), built-in boost time remaining, and read-only unit setpoints. The raw defrost hysteresis diagnostic is excluded. The fault-code tile and the controller readout use the error colour only when the code is greater than 0; 0, unknown, unavailable and empty stay neutral, and the readout then shows "No fault".
 - **Temperature flow strip:** outdoor → supply, heat recovery, extract → exhaust, when all four temperatures exist. Defaults on for units that already expose 1.2 extras; older units keep their original layout unless you opt in.
 - **Optional shower boost:** timed fan-level buttons, plus countdown and cancel while active, when the package entities exist.
 - **Optional auto humidity boost:** enable toggle and helper tiles when those helpers exist.
@@ -118,7 +118,8 @@ New entity roles in 1.1.0:
 
 | Group | Roles |
 |---|---|
-| Alarms | `filter_warning`, `error_relay`, `cell_freeze_alarm`, `fault_code` |
+| Alarms | `filter_warning`, `error_relay`, `fault_code` |
+| Protection | `cell_freeze_alarm` (heat-exchanger defrost; protection mode, not an alarm) |
 | Built-in boost | `boost_remaining` |
 | Unit setpoints (sensor tiles only) | `bypass_setpoint`, `preheat_setpoint`, `defrost_setpoint`, `defrost_hysteresis`, `post_heating_target`, `maximum_fan_speed` |
 | Shower package | `shower_boost`, `shower_timer`, `shower_active`, `shower_cancel` |
@@ -242,7 +243,8 @@ view: controller   # or exchanger
 # exchanger:                 # optional, see "Exchanger layout options"
 #   layout: standard         # standard | outdoor_right
 #   supply_fan: after_cell   # after_cell | before_cell (outdoor_right only)
-#   post_heater: true        # false: hide zigzag + LED; disable Post-heating button
+#   post_heater: true        # false: hide zigzag + LED; Heating slot becomes Shower 30 min
+#   post_heater_slot: auto    # auto | hide | { minutes: 30, level: 6 }
 # entities:
 #   outdoor: sensor.my_outdoor_temperature
 ```
@@ -268,7 +270,7 @@ Status LEDs appear only for roles that exist:
 - **Post-heating** and **Pre-heating**
 - **Summer mode**
 - **Service** (service needed or a filter warning)
-- **Alarm** (filter warning, error relay, cell freeze alarm, or fault code > 0)
+- **Alarm** (filter warning, error relay, or fault code > 0). Heat-exchanger defrost is shown separately as a protection mode, not as an alarm.
 - **CO₂** and **humidity**, when you map those sensors
 
 The LCD shows fan speed with adjacent −/+ controls. On vallox2mqtt those call `climate.set_fan_mode` with string modes `"1"` to `"8"`, bounded by the advertised `fan_modes` and `maximum_fan_speed`; sparse advertised modes are stepped through in order. The secondary readout starts at outdoor temperature; ▲/▼ cycle locally through the four duct temperatures, heat recovery, built-in boost time and the fault code when those exist. Core Vallox can show a fan percentage, but hides +/− because its percentages and profiles do not map to discrete Digit SE levels.
@@ -276,7 +278,7 @@ The LCD shows fan speed with adjacent −/+ controls. On vallox2mqtt those call 
 Boost, Heating and Shower light up with a soft accent fill (`aria-pressed`) while that mode is active:
 
 - **Boost** calls only `switch.turn_on` on the boost/fireplace switch. It stays lit, and disabled, while that switch is on or `boost_remaining` is greater than zero, because vallox2mqtt cannot cancel built-in boost from Home Assistant. Remaining minutes appear on the button when that sensor exists.
-- **Heating** toggles `climate` between `heat` and `fan_only`, only when both modes are advertised, and lights up while the climate entity is in `heat`. That mode only enables the L2 post-heater, so on a unit without one the button does nothing useful. With `exchanger.post_heater: false` the button stays visible, is relabelled **Post-heating** (German **Nachheizung**), and is disabled, with a tooltip that no post-heater is fitted.
+- **Heating** toggles `climate` between `heat` and `fan_only`, only when both modes are advertised, and lights up while the climate entity is in `heat`. That mode only enables the L2 post-heater, so on a unit without one the button does nothing useful. With `exchanger.post_heater: false` this slot no longer shows a disabled Post-heating button. If the shower-boost script is available, it becomes **Shower 30 min** (German **Duschen 30 Min**): it calls the package script with 30 minutes and the first 30-minute preset level (default level 6), and lights up while the shower boost is active, just like the Shower button. Set `exchanger.post_heater_slot` to `{ minutes, level }` for another preset, or to `hide` to leave the slot empty. If no shower entity is configured (or `show.shower_boost` is false), the slot is hidden.
 - **Shower** starts the first valid `shower_boost_presets` entry (default 15 minutes at level 6) when the package script exists, and lights up while `shower_active` is on or the shower timer is `active`.
 
 All writes need a click, tap, or Enter/Space; no service is called while rendering. The three buttons stay in one row and remain tappable on a phone.
@@ -302,7 +304,8 @@ The default drawing (`standard`) is an abstract ValloPlus-style front view. Real
 |---|---|---|
 | `layout` | `standard`, `outdoor_right` | `standard`: ducts left to right are 4 exhaust, 1 outdoor, 2 extract, 3 supply. `outdoor_right`: 4 exhaust, 3 supply, 2 extract, 1 outdoor, with outdoor air entering on the right. The cell stays the default upright hexagon. Port 3 sits above the upper-left face and port 2 above the upper-right face, so those connections are vertical. Extract crosses the cell from the upper-right face to the lower-left; outdoor air comes up from the lower-right face to the upper-left. The two diagonals cross at the centre. F7 and the supply fan sit on the right-hand outdoor lane; G3 sits on the extract inlet. |
 | `supply_fan` | `after_cell`, `before_cell` | Only used with `layout: outdoor_right`. `before_cell` puts the supply fan on the outdoor lane, ahead of the pre-heater and the cell; the extract fan stays after the cell on the exhaust lane. `after_cell` puts it on the supply lane. |
-| `post_heater` | `true`, `false` | `false` is for units that only have a pre-heater (`front_heating`). It hides the post-heater zigzag in the exchanger and the Post-heating LED in the controller, whatever the `post_heating` entity reports. The controller Heating button stays in place, but is relabelled **Post-heating** / **Nachheizung**, greyed out and not clickable, with a tooltip that no post-heater is fitted (EN: “No post-heater is fitted”; DE: “Kein Nachheizregister eingebaut”). Heating mode only enables the L2 post-heater, so on those units the button would otherwise do nothing. To drop only the zigzag, or to hide a heater entity entirely, you can also set the role to `null` in `entities`. |
+| `post_heater` | `true`, `false` | `false` is for units that only have a pre-heater (`front_heating`). It hides the post-heater zigzag in the exchanger and the Post-heating LED in the controller, whatever the `post_heating` entity reports. The Heating button is not shown as a disabled Post-heating control. Instead, that slot becomes a **Shower 30 min** shortcut when the shower-boost script exists (see `post_heater_slot`). Heating mode only enables the L2 post-heater, so on those units a Heating button would otherwise do nothing. To drop only the zigzag, or to hide a heater entity entirely, you can also set the role to `null` in `entities`. |
+| `post_heater_slot` | `auto`, `hide`, `{ minutes, level }` | Only used when `post_heater` is `false`. `auto` (default) places a **Shower 30 min** button in the Heating slot: it calls `script.vallox_shower_boost` (or your `entities.shower_boost` override) with `minutes: 30` and the level from the first 30-minute entry in `shower_boost_presets` (or level 6). The button lights up while `shower_active` is on or the shower timer is `active`. `{ minutes, level }` uses that preset instead (whole minutes 1–120, levels 1–8). `hide` leaves the slot empty. If the shower script is not configured, or `show.shower_boost` is false, the slot is hidden. |
 
 For example, a Vallox ValloPlus 500 SE with a pre-heater only, outdoor air on the right-hand duct and the supply fan ahead of the cell:
 
@@ -313,6 +316,7 @@ exchanger:
   layout: outdoor_right
   supply_fan: before_cell
   post_heater: false
+  # post_heater_slot: auto    # auto | hide | { minutes: 30, level: 6 }
 ```
 
 or on the strategy:
@@ -355,7 +359,8 @@ Windows reports reduced motion when **Animation effects** or **Animate controls 
 | Four ducts / LCD | `outdoor`, `supply`, `extract`, `exhaust` |
 | Heat recovery | `efficiency`, otherwise the guarded extract-side estimate, clamped 0–100%, only if extract minus outdoor ≥ 4 K |
 | Fans / heaters / bypass | `motor_in`, `motor_out`, `front_heating`, `post_heating`, `summer_mode` |
-| Service / alarms | `service_needed`, `filter_warning`, `error_relay`, `cell_freeze_alarm`, `fault_code` > 0 |
+| Service / alarms | `service_needed`, `filter_warning`, `error_relay`, `fault_code` > 0 (0 / unknown / unavailable stay a neutral "No fault", not red) |
+| Protection | `cell_freeze_alarm` (heat-exchanger defrost: the supply fan pauses; not a fault) |
 | Built-in boost | `boost_switch`, `boost_remaining` (minutes) |
 | Optional indicators / shower | `co2`, `humidity`, `humidity_2`, `shower_boost`, `shower_active`, `shower_timer` |
 
@@ -370,6 +375,7 @@ component orientation; no manual or GPL Helios/Vallox artwork or code is include
 
 ### Recent graphic updates
 
+- **1.2.11** — Neutral fault code at 0; heat-exchanger defrost as a protection mode; when no post-heater is fitted, the Heating slot becomes a Shower 30 min shortcut.
 - **1.2.10** — Point-symmetric (180°) cell crossing for `layout: outdoor_right`, with an upright cell and straight exterior duct runs. The default drawing is unchanged.
 - **1.2.9** — Optional `exchanger:` layout for units such as the ValloPlus 500 SE, and a disabled Post-heating button when no post-heater is fitted.
 - **1.2.8** — Drop the heading status badge that Home Assistant showed as "A/C" (this is a ventilation unit).
@@ -422,7 +428,8 @@ Typical entity ids on a Digit SE / ValloPlus SE unit (prefix may differ):
 | Temperatures | `sensor.ventilation_outside_temperature`, `_incoming_temperature`, `_inside_temperature`, `_exhaust_temperature` |
 | Motors / heaters | `binary_sensor.ventilation_motor_in`, `_motor_out`, `_front_heating`, `_post_heating` |
 | Modes / service | `binary_sensor.ventilation` (status), `_summer_mode`, `_service_needed`, `sensor.ventilation_service_counter` |
-| Alarms | `binary_sensor.ventilation_filter_warning`, `_error_relay`, `_cell_freeze_alarm`, `sensor.ventilation_fault_code` |
+| Alarms | `binary_sensor.ventilation_filter_warning`, `_error_relay`, `sensor.ventilation_fault_code` |
+| Protection | `binary_sensor.ventilation_cell_freeze_alarm` (heat-exchanger defrost) |
 | Setpoints | `sensor.ventilation_bypass_setpoint`, `_preheat_setpoint`, `_defrost_setpoint`, `_defrost_hysteresis`, `_post_heating_target`, `_maximum_fan_speed` |
 | Optional package | `script.vallox_shower_boost`, `timer.vallox_shower_boost`, `input_boolean.vallox_shower_boost_active`, `script.vallox_shower_boost_cancel`, `input_boolean.vallox_auto_humidity_boost`, and the related `input_number` / cooldown timer helpers |
 
@@ -435,7 +442,7 @@ On a typical vallox2mqtt Digit SE / ValloPlus SE bus:
 - No power-off write path from the climate entity (power indicator is read-only in the graphic).
 - No measured airflow or electrical power.
 - No bypass flap position sensor (summer mode is the available proxy).
-- No separate defrost signal beyond freeze-alarm / setpoints.
+- Heat-exchanger defrost (`cell_freeze_alarm`) is a protection mode from the unit's alarm byte, not a fault. The supply fan pauses when exhaust air after the cell reaches the Frostschutz setpoint.
 - Built-in boost can be turned **on** from HA, but not cancelled (vallox2mqtt limitation).
 - No unit CO₂ or humidity on the bus; those indicators appear only if you map external sensors.
 - Heat-recovery estimate uses extract and exhaust air. Supply air can read low when the bypass is open (summer mode) or after defrost cycles — treat the number as a trend, not a lab value.

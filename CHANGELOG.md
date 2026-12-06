@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.11
+
+- Colour the fault code as an error only when the code is greater than 0. On the Alarms tile and on the controller readout, 0, unknown, unavailable and empty stay in the normal text colour; the controller shows "No fault" / "Kein Fehler" when the code is 0. The alarm banner, alarm LED and exchanger warning mark were already limited to a real fault and are unchanged.
+- Call the heat-exchanger defrost a protection mode, not an alarm: the tile is labelled "Heat exchanger defrost" / "Wärmetauscher-Abtauung", uses a snowflake icon and a light-blue colour, and lives in a Protection group. It no longer turns the alarm banner, the controller Alarm LED or the red exchanger mark on. The diagram says "Defrost protection" / "Frostschutz aktiv" while the supply fan is paused.
+- When `exchanger.post_heater` is false, the disabled Post-heating button is replaced by a **Shower 30 min** shortcut if the shower-boost script is available. It calls the same script as the other shower buttons (`level` and `minutes`, default 30 minutes at the first 30-minute preset or level 6) and lights up while the shower boost is active. Set `exchanger.post_heater_slot` to `{ minutes, level }` to choose another preset, or to `hide` to leave the slot empty. If no shower entity is configured, the slot is hidden.
+
 ## 1.2.10
 
 - In `layout: outdoor_right`, keep the default upright heat-exchanger cell and use a point-symmetric (180°) routing: port 3 sits above the upper-left face and port 2 above the upper-right face, so those runs are vertical. Extract enters the upper-right face, crosses to the lower-left, and goes left and up to exhaust. Outdoor air goes down the right lane (F7, supply fan, pre-heater), into the lower-right face, and out of the upper-left face up to supply. The two diagonals cross at the cell centre; lines cross only inside the cell. The default drawing is unchanged.

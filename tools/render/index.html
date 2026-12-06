@@ -7,9 +7,9 @@
   * { box-sizing:border-box; }
   body { margin:0; width:536px; max-width:100%; padding:28px; background:#fafafa; color:#212121; font-family:Arial,sans-serif; color-scheme:light;
     --primary-font-family:Arial,sans-serif; --ha-card-background:#ffffff; --primary-text-color:#212121;
-    --secondary-text-color:#727272; --divider-color:#e0e0e0; --secondary-background-color:#e5e5e5; --state-active-color:#d39222; }
+    --secondary-text-color:#727272; --divider-color:#e0e0e0; --secondary-background-color:#e5e5e5; --state-active-color:#d39222; --error-color:#db625a; }
   body.dark { background:#111111; color:#e1e1e1; color-scheme:dark; --ha-card-background:#1c1c1c; --primary-text-color:#e1e1e1;
-    --secondary-text-color:#9b9b9b; --divider-color:#3a3a3a; --secondary-background-color:#282828; --state-active-color:#f3b84d; }
+    --secondary-text-color:#9b9b9b; --divider-color:#3a3a3a; --secondary-background-color:#282828; --state-active-color:#f3b84d; --error-color:#ff7a73; }
   header { display:block; margin:0 6px 20px; }
   h1 { font-size:22px; margin:0; font-weight:500; } p { margin:10px 0 0; font-size:13px; opacity:.7; }
   main { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); grid-auto-rows:auto; gap:8px; max-width:480px; margin:auto; }
@@ -19,10 +19,17 @@
   @media(max-width:480px) { body { padding:12px; } }
   @media(max-width:720px) { header { display:block; } p { margin-top:10px; } }
   .mock { border:1px solid var(--divider-color); border-radius:12px; padding:14px; background:var(--ha-card-background); font-size:14px; }
+  .mock.tile { display:flex; gap:12px; align-items:center; }
+  .mock .icon { width:40px; height:40px; border-radius:50%; flex:none; background:var(--secondary-background-color); color:var(--secondary-text-color); }
+  .mock .icon.accent { background:color-mix(in srgb, var(--tile-color) 22%, transparent); }
+  .mock .meta { min-width:0; }
+  .mock .name { font-size:13px; color:var(--secondary-text-color); }
+  .mock .state { margin-top:2px; font-size:16px; font-weight:600; color:var(--primary-text-color); }
+  .mock .state.accent { color:var(--tile-color); }
   .heading { font-size:16px; margin:8px 0 4px; }
   #actions { font-size:12px; margin:16px 6px; }
 </style>
-<header><h1>Vallox · Graphic style</h1><p>Original MIT artwork · offline sample · 1.2.10</p></header>
+<header><h1>Vallox · Graphic style</h1><p>Original MIT artwork · offline sample · 1.2.11</p></header>
 <main id="cards"></main><div id="actions" role="status"></div>
 <script src="sample-data.js"></script>
 <script src="../../dist/vallox-dashboard.js"></script>
@@ -53,6 +60,10 @@
     set("sensor.ventilation_inside_temperature", "17");
     set("sensor.ventilation_incoming_temperature", "9");
   }
+  if (params.has("fault")) hass.states["sensor.ventilation_fault_code"].state = params.get("fault");
+  if (params.get("defrost") === "on" || params.get("variant") === "defrost") {
+    hass.states["binary_sensor.ventilation_cell_freeze_alarm"].state = "on";
+  }
   // Exchanger options: ?exchanger=outdoor_right is the 500 SE preset; ?layout=, ?supply_fan= and ?post_heater=false
   // set them individually. Without any of these the default drawing is rendered.
   const exchanger = {};
@@ -63,23 +74,60 @@
   const exchangerOptions = Object.keys(exchanger).length ? { exchanger } : {};
   const animation = ["on", "off"].includes(params.get("animation")) ? params.get("animation") : undefined;
   // Render the strategy's own leading cards, through the next group heading.
+  const matchCondition = (c) => {
+    if (c.condition === "or") return c.conditions.some(matchCondition);
+    if (c.condition === "and") return c.conditions.every(matchCondition);
+    if (c.condition === "state") {
+      const states = Array.isArray(c.state) ? c.state : [c.state];
+      return states.includes(hass.states[c.entity]?.state);
+    }
+    if (c.condition === "numeric_state") {
+      const n = Number(hass.states[c.entity]?.state);
+      if (!Number.isFinite(n)) return false;
+      if (c.above !== undefined && !(n > c.above)) return false;
+      if (c.below !== undefined && !(n < c.below)) return false;
+      return true;
+    }
+    return true;
+  };
+  const visible = (config) => !config.visibility?.length || config.visibility.every(matchCondition);
+  const showAlarms = params.has("fault") || params.get("groups") === "alarms" || params.get("readout") === "fault"
+    || params.get("defrost") === "on" || params.get("variant") === "defrost" || params.get("groups") === "protection";
+  const extraHeading = (c) => c && (c.icon === "mdi:alert" || c.icon === "mdi:snowflake-thermometer");
   const configs = params.has("view")
     ? [{type:"custom:vallox-graphic-card",view:params.get("view"),grid_options:{columns:12,rows:"auto"},...(animation?{animation}:{}),...exchangerOptions}]
     : window.valloxDashboard.buildSection(hass, {style:"graphic",section:"overview",...(animation?{animation}:{}),...exchangerOptions}).cards;
-  let graphics = 0;
+  let graphics = 0, seenExtra = false;
   for (const config of configs) {
     const graphic = config.type === "custom:vallox-graphic-card";
+    if (!graphic && config.type !== "heading" && config.type !== "tile") continue;
+    if (showAlarms && graphics >= 2) {
+      if (config.type === "heading" && extraHeading(config)) seenExtra = true;
+      else if (config.type === "heading" && seenExtra && !extraHeading(config)) break;
+      else if (!seenExtra) continue;
+    }
+    if (!graphic && !visible(config)) continue;
     const card = document.createElement(graphic ? "vallox-graphic-card" : "div");
     if (graphic) { card.setConfig(config); card.hass = hass; graphics++; }
     else {
-      if (config.type !== "heading" && config.type !== "tile") continue;
-      card.className = config.type === "heading" ? "heading" : "mock";
-      card.textContent = config.heading || config.name || config.entity;
-      if (config.type === "tile") {
-        const state = document.createElement("div");
-        state.style.cssText = "margin-top:6px;color:var(--secondary-text-color);font-size:13px";
-        state.textContent = hass.states[config.entity]?.state ?? "—";
-        card.append(state);
+      card.className = config.type === "heading" ? "heading" : "mock tile";
+      if (config.type === "heading") card.textContent = config.heading || "";
+      else {
+        const state = hass.states[config.entity]?.state ?? "—";
+        const domain = (config.entity || "").split(".")[0];
+        // Match HA tiles: a configured colour applies when the entity is active.
+        // Binary sensors stay neutral when off; numeric sensors (the red fault tile) stay coloured.
+        const isToggle = domain === "binary_sensor" || domain === "switch";
+        const accent = !!config.color && (isToggle ? state === "on" : !["unavailable", "unknown", ""].includes(state));
+        if (config.color) {
+          const paint = config.color === "red" ? "var(--error-color,#db625a)"
+            : config.color === "light-blue" ? "#03a9f4" : config.color;
+          card.style.setProperty("--tile-color", paint);
+        }
+        card.innerHTML = `<div class="icon${accent ? " accent" : ""}"></div><div class="meta"><div class="name"></div><div class="state${accent ? " accent" : ""}"></div></div>`;
+        card.querySelector(".name").textContent = config.name || config.entity;
+        const defrost = config.entity === "binary_sensor.ventilation_cell_freeze_alarm";
+        card.querySelector(".state").textContent = defrost && state === "on" ? "Active" : defrost && state === "off" ? "Off" : state;
       }
     }
     const grid = config.grid_options || (graphic ? card.getGridOptions() : {columns:12});
@@ -87,7 +135,15 @@
     // HA sections use 56px rows with an 8px gap; automatic cards follow their content.
     if (Number.isFinite(grid.rows)) card.style.height = (grid.rows * 56 + (grid.rows - 1) * 8) + "px";
     document.querySelector("#cards").append(card);
-    if (graphics === 2 && config.type === "heading") break;
+    if (graphics === 2 && config.type === "heading" && !showAlarms) break;
+  }
+  if (params.has("fault") || params.get("readout") === "fault") {
+    const controller = document.querySelector("vallox-graphic-card");
+    if (controller && window.valloxDashboard.graphicModel) {
+      const model = window.valloxDashboard.graphicModel(hass, controller._config || {});
+      const index = model.readouts.findIndex((row) => row[0] === model.t.fault_code);
+      if (index >= 0) { controller._readout = index; controller._signature = null; controller.hass = hass; }
+    }
   }
   setTimeout(() => {
     const cards = [...document.querySelectorAll('vallox-graphic-card')];

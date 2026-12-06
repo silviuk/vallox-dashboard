@@ -69,11 +69,6 @@
                 "state": "on"
               },
               {
-                "condition": "state",
-                "entity": "binary_sensor.ventilation_cell_freeze_alarm",
-                "state": "on"
-              },
-              {
                 "condition": "numeric_state",
                 "entity": "sensor.ventilation_fault_code",
                 "above": 0
@@ -365,6 +360,22 @@
       },
       {
         "type": "heading",
+        "heading": "Protection",
+        "heading_style": "subtitle",
+        "icon": "mdi:snowflake-thermometer"
+      },
+      {
+        "type": "tile",
+        "entity": "binary_sensor.ventilation_cell_freeze_alarm",
+        "grid_options": {
+          "columns": 6
+        },
+        "icon": "mdi:snowflake-thermometer",
+        "color": "light-blue",
+        "name": "Heat exchanger defrost"
+      },
+      {
+        "type": "heading",
         "heading": "Alarms",
         "heading_style": "subtitle",
         "icon": "mdi:alert"
@@ -391,22 +402,50 @@
       },
       {
         "type": "tile",
-        "entity": "binary_sensor.ventilation_cell_freeze_alarm",
+        "entity": "sensor.ventilation_fault_code",
         "grid_options": {
-          "columns": 6
+          "columns": 12
         },
         "icon": "mdi:alert-circle-outline",
-        "color": "red",
-        "name": "Cell freeze alarm"
+        "visibility": [
+          {
+            "condition": "or",
+            "conditions": [
+              {
+                "condition": "state",
+                "entity": "sensor.ventilation_fault_code",
+                "state": [
+                  "unknown",
+                  "unavailable",
+                  "none",
+                  ""
+                ]
+              },
+              {
+                "condition": "numeric_state",
+                "entity": "sensor.ventilation_fault_code",
+                "below": 1
+              }
+            ]
+          }
+        ],
+        "name": "Fault code"
       },
       {
         "type": "tile",
         "entity": "sensor.ventilation_fault_code",
         "grid_options": {
-          "columns": 6
+          "columns": 12
         },
         "icon": "mdi:alert-circle-outline",
         "color": "red",
+        "visibility": [
+          {
+            "condition": "numeric_state",
+            "entity": "sensor.ventilation_fault_code",
+            "above": 0
+          }
+        ],
         "name": "Fault code"
       },
       {
@@ -750,11 +789,6 @@
                     "state": "on"
                   },
                   {
-                    "condition": "state",
-                    "entity": "binary_sensor.ventilation_cell_freeze_alarm",
-                    "state": "on"
-                  },
-                  {
                     "condition": "numeric_state",
                     "entity": "sensor.ventilation_fault_code",
                     "above": 0
@@ -1046,6 +1080,22 @@
           },
           {
             "type": "heading",
+            "heading": "Protection",
+            "heading_style": "subtitle",
+            "icon": "mdi:snowflake-thermometer"
+          },
+          {
+            "type": "tile",
+            "entity": "binary_sensor.ventilation_cell_freeze_alarm",
+            "grid_options": {
+              "columns": 6
+            },
+            "icon": "mdi:snowflake-thermometer",
+            "color": "light-blue",
+            "name": "Heat exchanger defrost"
+          },
+          {
+            "type": "heading",
             "heading": "Alarms",
             "heading_style": "subtitle",
             "icon": "mdi:alert"
@@ -1072,22 +1122,50 @@
           },
           {
             "type": "tile",
-            "entity": "binary_sensor.ventilation_cell_freeze_alarm",
+            "entity": "sensor.ventilation_fault_code",
             "grid_options": {
-              "columns": 6
+              "columns": 12
             },
             "icon": "mdi:alert-circle-outline",
-            "color": "red",
-            "name": "Cell freeze alarm"
+            "visibility": [
+              {
+                "condition": "or",
+                "conditions": [
+                  {
+                    "condition": "state",
+                    "entity": "sensor.ventilation_fault_code",
+                    "state": [
+                      "unknown",
+                      "unavailable",
+                      "none",
+                      ""
+                    ]
+                  },
+                  {
+                    "condition": "numeric_state",
+                    "entity": "sensor.ventilation_fault_code",
+                    "below": 1
+                  }
+                ]
+              }
+            ],
+            "name": "Fault code"
           },
           {
             "type": "tile",
             "entity": "sensor.ventilation_fault_code",
             "grid_options": {
-              "columns": 6
+              "columns": 12
             },
             "icon": "mdi:alert-circle-outline",
             "color": "red",
+            "visibility": [
+              {
+                "condition": "numeric_state",
+                "entity": "sensor.ventilation_fault_code",
+                "above": 0
+              }
+            ],
             "name": "Fault code"
           },
           {

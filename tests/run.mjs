@@ -71,12 +71,17 @@ for (const [name, overview] of [["section", section], ["view", api.buildView(has
   check(climate < flow && cards.findIndex((c) => c.entity === roles.switch_type) < flow
     && flow < shower && shower < humidity && humidity < alarms && alarms < temperatures,
     `1.2 ${name}: controls, flow, shower, humidity and alarms precede existing groups in order`);
+  const protection = cards.findIndex((c) => c.heading === labels.en.protection);
   const banners = cards.filter((c) => c.content?.includes(labels.en.alarm_alert));
   check(banners.length === 1 && cards.indexOf(banners[0]) < climate
-    && ["filter_warning", "error_relay", "cell_freeze_alarm", "fault_code"].every((r) => {
+    && humidity < protection && protection < alarms
+    && ["filter_warning", "error_relay", "fault_code"].every((r) => {
       const index = cards.findIndex((c) => c.entity === roles[r]);
       return alarms < index && index < temperatures;
-    }), `1.2 ${name}: one alarm banner before controls; alarm tiles under Alarms`);
+    })
+    && protection < cards.findIndex((c) => c.entity === roles.cell_freeze_alarm)
+    && cards.findIndex((c) => c.entity === roles.cell_freeze_alarm) < alarms,
+    `1.2 ${name}: one alarm banner before controls; real alarm tiles under Alarms; defrost under Protection`);
 }
 check(JSON.stringify(api.buildSection(hass, null)) === JSON.stringify(section), "null strategy config keeps default behavior");
 check(!JSON.stringify(section).includes("defrost_hysteresis_raw"), "raw diagnostic hysteresis excluded");
@@ -89,15 +94,40 @@ const custom = api.buildSection(hass, { shower_boost_presets: [{ minutes: 20, le
 check(custom.cards.filter((c) => c.tap_action?.perform_action === roles.shower_boost).length === 1
   && custom.cards.some((c) => c.tap_action?.data?.minutes === 20), "custom presets supported; invalid presets omitted");
 const banner = section.cards.find((c) => c.content?.includes(labels.en.alarm_alert));
-check(banner?.visibility[0].condition === "or" && banner.visibility[0].conditions.length === 4
-  && banner.visibility[0].conditions.some((c) => c.condition === "numeric_state" && c.entity === roles.fault_code && c.above === 0),
-  "alarm banner uses live OR conditions including fault code > 0");
+check(banner?.visibility[0].condition === "or" && banner.visibility[0].conditions.length === 3
+  && banner.visibility[0].conditions.some((c) => c.condition === "numeric_state" && c.entity === roles.fault_code && c.above === 0)
+  && !JSON.stringify(banner.visibility).includes(roles.cell_freeze_alarm),
+  "alarm banner uses live OR conditions including fault code > 0, but not heat-exchanger defrost");
+const faultTiles = section.cards.filter((c) => c.entity === roles.fault_code);
+const binaryAlarmTiles = ["filter_warning", "error_relay"]
+  .map((role) => section.cards.find((c) => c.entity === roles[role]));
+const defrostTile = section.cards.find((c) => c.entity === roles.cell_freeze_alarm);
+const faultNeutral = faultTiles.find((c) => c.color !== "red");
+const faultAlarm = faultTiles.find((c) => c.color === "red");
+check(faultTiles.length === 2 && faultNeutral && faultAlarm
+  && faultNeutral.grid_options.columns === 12 && faultAlarm.grid_options.columns === 12
+  && faultNeutral.visibility[0].condition === "or"
+  && faultNeutral.visibility[0].conditions.some((c) => c.condition === "state" && c.entity === roles.fault_code
+    && Array.isArray(c.state) && c.state.includes("unknown") && c.state.includes("unavailable") && c.state.includes(""))
+  && faultNeutral.visibility[0].conditions.some((c) => c.condition === "numeric_state" && c.entity === roles.fault_code && c.below === 1)
+  && faultAlarm.visibility[0].condition === "numeric_state" && faultAlarm.visibility[0].entity === roles.fault_code
+  && faultAlarm.visibility[0].above === 0
+  && binaryAlarmTiles.every((c) => c && c.color === "red" && !c.visibility),
+  "fault code tile is red only when the code is > 0; 0/unknown/unavailable stay a neutral tile; binary alarms stay red");
+check(defrostTile && defrostTile.color === "light-blue" && defrostTile.icon === "mdi:snowflake-thermometer"
+  && defrostTile.name === labels.en.cell_freeze_alarm && defrostTile.name === "Heat exchanger defrost"
+  && !/alarm|fault|error/i.test(defrostTile.name) && defrostTile.color !== "red"
+  && !JSON.stringify(section.cards.filter((c) => c.heading === labels.en.alarms
+    || (section.cards.indexOf(c) > section.cards.findIndex((x) => x.heading === labels.en.alarms)
+      && section.cards.indexOf(c) < section.cards.findIndex((x) => x.heading === labels.en.air_temperatures))))
+    .includes(roles.cell_freeze_alarm),
+  "heat-exchanger defrost is a light-blue protection tile, not a red alarm");
 check(section.cards.findIndex((c) => c.entity === roles.boost_remaining)
   === section.cards.findIndex((c) => c.entity === roles.boost_switch) + 1, "built-in boost time is next to its switch");
 check(section.cards.filter((c) => ["shower_timer", "shower_cancel"].some((r) => c.entity === roles[r]))
   .every((c) => c.visibility[0].entity === roles.shower_active && c.visibility[0].state === "on"), "countdown and cancel visible only while active");
 for (const [option, label, hidden] of [
-  ["alarms", "alarms", ["filter_warning", "error_relay", "cell_freeze_alarm", "fault_code"]],
+  ["alarms", "alarms", ["filter_warning", "error_relay", "fault_code"]],
   ["boost_remaining", null, ["boost_remaining"]], ["unit_setpoints", "unit_setpoints", ["bypass_setpoint", "preheat_setpoint", "defrost_setpoint", "defrost_hysteresis", "post_heating_target", "maximum_fan_speed"]],
   ["temperature_flow", "temperature_flow", []], ["shower_boost", "shower_boost", ["shower_boost", "shower_timer", "shower_cancel"]],
   ["auto_humidity", "auto_humidity", ["auto_humidity_enabled", "auto_humidity_threshold", "auto_humidity_rise", "auto_humidity_level", "auto_humidity_minutes", "auto_humidity_cooldown"]],
@@ -152,13 +182,18 @@ const core = JSON.parse(fs.readFileSync(path.join(dir, "fixture_core.json"), "ut
 check(api.buildSection(core, {}).cards.filter((c) => c.features?.some((f) => f.type === "numeric-input")).length === 3, "core supply target controls preserved");
 check(JSON.stringify(Object.keys(labels.en).sort()) === JSON.stringify(Object.keys(labels.de).sort())
   && Object.values(labels.de).every((s) => typeof s === "string" && s.length), "every EN label has a nonempty DE label");
+check(!/alarm|fault|error|fehler|alarm/i.test(labels.en.cell_freeze_alarm)
+  && !/alarm|fault|error|fehler/i.test(labels.de.cell_freeze_alarm)
+  && labels.en.cell_freeze_alarm === "Heat exchanger defrost"
+  && labels.de.cell_freeze_alarm === "Wärmetauscher-Abtauung",
+  "defrost labels describe a protection mode, not a fault");
 const german = JSON.stringify(api.buildSection({ ...hass, locale: { language: "de" } }, {}));
-check(["alarms", "unit_setpoints", "temperature_flow", "shower_boost", "auto_humidity", ...newRoles.filter((r) => labels.de[r])]
+check(["alarms", "protection", "unit_setpoints", "temperature_flow", "shower_boost", "auto_humidity", ...newRoles.filter((r) => labels.de[r])]
   .every((key) => german.includes(labels.de[key])), "new groups and tiles use German labels");
-check(api.version === "1.2.10" && JSON.parse(fs.readFileSync(path.join(dir, "../package.json"), "utf8")).version === api.version, "release versions agree at 1.2.10");
+check(api.version === "1.2.11" && JSON.parse(fs.readFileSync(path.join(dir, "../package.json"), "utf8")).version === api.version, "release versions agree at 1.2.11");
 const generated = execFileSync(process.execPath, [path.join(dir, "explicit.mjs"), "fixture_vallox2mqtt_1_2.json", "Ventilation", "en", "--yaml"], { encoding: "utf8" });
 check(generated === fs.readFileSync(path.join(dir, "../examples/section-vallox2mqtt.yaml"), "utf8").replaceAll("\r\n", "\n")
-  && generated.startsWith("# Explicit section generated by vallox-dashboard 1.2.10 for vallox2mqtt"), "MQTT YAML example is reproducible with the correct header");
+  && generated.startsWith("# Explicit section generated by vallox-dashboard 1.2.11 for vallox2mqtt"), "MQTT YAML example is reproducible with the correct header");
 // German + no unit
 const empty = api.buildSection({ entities: {}, states: {}, devices: {}, locale: { language: "de" } }, {});
 check(/Kein Vallox/.test(JSON.stringify(empty)), "no unit -> localized warning");
