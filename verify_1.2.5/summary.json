@@ -1,0 +1,221 @@
+{
+  "allOk": true,
+  "summary": [
+    {
+      "name": "phone",
+      "viewport": {
+        "w": 390,
+        "h": 1400,
+        "theme": "light"
+      },
+      "haCard": {
+        "w": 358,
+        "h": 403.1,
+        "x": 16
+      },
+      "svg": {
+        "w": 356,
+        "h": 401.1
+      },
+      "host": {
+        "w": 358,
+        "h": 403
+      },
+      "dash0": "-28.286px",
+      "dash1": "-12.212px",
+      "flowTime0": 733.3400000082329,
+      "flowTime1": 1249.9400000082328,
+      "checks": {
+        "haCardCappedAt600": true,
+        "phoneFillsColumn": true,
+        "wideCentered": true,
+        "fullDiagramInCard": true,
+        "flowRunning": true,
+        "spinRunning": true,
+        "dashoffsetChanged": true,
+        "fanTransformChanged": true,
+        "reducedMotionOff": true
+      }
+    },
+    {
+      "name": "tablet",
+      "viewport": {
+        "w": 1024,
+        "h": 1366,
+        "theme": "light"
+      },
+      "haCard": {
+        "w": 600,
+        "h": 675.7,
+        "x": 212
+      },
+      "svg": {
+        "w": 598,
+        "h": 673.7
+      },
+      "host": {
+        "w": 992,
+        "h": 676
+      },
+      "dash0": "-27.6424px",
+      "dash1": "-12.8567px",
+      "flowTime0": 716.6549999987707,
+      "flowTime1": 1266.6549999987706,
+      "checks": {
+        "haCardCappedAt600": true,
+        "phoneFillsColumn": true,
+        "wideCentered": true,
+        "fullDiagramInCard": true,
+        "flowRunning": true,
+        "spinRunning": true,
+        "dashoffsetChanged": true,
+        "fanTransformChanged": true,
+        "reducedMotionOff": true
+      }
+    },
+    {
+      "name": "laptop",
+      "viewport": {
+        "w": 1440,
+        "h": 1200,
+        "theme": "light"
+      },
+      "haCard": {
+        "w": 600,
+        "h": 675.7,
+        "x": 420
+      },
+      "svg": {
+        "w": 598,
+        "h": 673.7
+      },
+      "host": {
+        "w": 1408,
+        "h": 676
+      },
+      "dash0": "-28.9274px",
+      "dash1": "-13.4976px",
+      "flowTime0": 749.9700000053738,
+      "flowTime1": 1283.2700000053737,
+      "checks": {
+        "haCardCappedAt600": true,
+        "phoneFillsColumn": true,
+        "wideCentered": true,
+        "fullDiagramInCard": true,
+        "flowRunning": true,
+        "spinRunning": true,
+        "dashoffsetChanged": true,
+        "fanTransformChanged": true,
+        "reducedMotionOff": true
+      }
+    },
+    {
+      "name": "tablet-dark",
+      "viewport": {
+        "w": 1024,
+        "h": 1366,
+        "theme": "dark"
+      },
+      "haCard": {
+        "w": 600,
+        "h": 675.7,
+        "x": 212
+      },
+      "svg": {
+        "w": 598,
+        "h": 673.7
+      },
+      "host": {
+        "w": 992,
+        "h": 676
+      },
+      "dash0": "-28.9293px",
+      "dash1": "-13.5007px",
+      "flowTime0": 750.0180000026329,
+      "flowTime1": 1283.3520000026328,
+      "checks": {
+        "haCardCappedAt600": true,
+        "phoneFillsColumn": true,
+        "wideCentered": true,
+        "fullDiagramInCard": true,
+        "flowRunning": true,
+        "spinRunning": true,
+        "dashoffsetChanged": true,
+        "fanTransformChanged": true,
+        "reducedMotionOff": true
+      }
+    },
+    {
+      "name": "laptop-dark",
+      "viewport": {
+        "w": 1440,
+        "h": 1200,
+        "theme": "dark"
+      },
+      "haCard": {
+        "w": 600,
+        "h": 675.7,
+        "x": 420
+      },
+      "svg": {
+        "w": 598,
+        "h": 673.7
+      },
+      "host": {
+        "w": 1408,
+        "h": 676
+      },
+      "dash0": "-28.2854px",
+      "dash1": "-12.8556px",
+      "flowTime0": 733.3259999924106,
+      "flowTime1": 1266.6259999924105,
+      "checks": {
+        "haCardCappedAt600": true,
+        "phoneFillsColumn": true,
+        "wideCentered": true,
+        "fullDiagramInCard": true,
+        "flowRunning": true,
+        "spinRunning": true,
+        "dashoffsetChanged": true,
+        "fanTransformChanged": true,
+        "reducedMotionOff": true
+      }
+    },
+    {
+      "name": "laptop-wide",
+      "viewport": {
+        "w": 1920,
+        "h": 1200,
+        "theme": "light"
+      },
+      "haCard": {
+        "w": 600,
+        "h": 675.7,
+        "x": 660
+      },
+      "svg": {
+        "w": 598,
+        "h": 673.7
+      },
+      "host": {
+        "w": 1888,
+        "h": 676
+      },
+      "dash0": "-28.2825px",
+      "dash1": "-13.5007px",
+      "flowTime0": 733.2509999887552,
+      "flowTime1": 1283.3509999887551,
+      "checks": {
+        "haCardCappedAt600": true,
+        "phoneFillsColumn": true,
+        "wideCentered": true,
+        "fullDiagramInCard": true,
+        "flowRunning": true,
+        "spinRunning": true,
+        "dashoffsetChanged": true,
+        "fanTransformChanged": true,
+        "reducedMotionOff": true
+      }
+    }
+  ]
+}

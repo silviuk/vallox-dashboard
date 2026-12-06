@@ -398,7 +398,7 @@ const GRAPHIC_TEXT = {
     heating: "Heating mode", filter: "Service", alarm: "Alarm", previous: "Previous readout",
     next: "Next readout", increase: "Increase fan level", decrease: "Decrease fan level",
     readout: "Readout", bypass: "Bypass", filter_f7: "Outdoor filter · F7", active: "Active",
-    action_error: "Action failed", core_fan: "Fan speed", freeze: "Defrost protection",
+    action_error: "Action failed", core_fan: "Fan speed", defrost: "Defrost",
     boost: "Boost", heat_action: "Heating", shower_action: "Shower", minutes: "min",
     recovery_label: ["Heat", "recovery"], bypass_open: "Bypass open", bypass_closed: "Bypass closed",
     post_heater_missing: "No post-heater is fitted" },
@@ -406,7 +406,7 @@ const GRAPHIC_TEXT = {
     heating: "Heizbetrieb", filter: "Wartung", alarm: "Alarm", previous: "Vorherige Anzeige",
     next: "Nächste Anzeige", increase: "Lüfterstufe erhöhen", decrease: "Lüfterstufe senken",
     readout: "Anzeige", bypass: "Bypass", filter_f7: "Außenfilter · F7", active: "Aktiv",
-    action_error: "Aktion fehlgeschlagen", core_fan: "Lüfterleistung", freeze: "Frostschutz aktiv",
+    action_error: "Aktion fehlgeschlagen", core_fan: "Lüfterleistung", defrost: "Abtauung",
     boost: "Boost", heat_action: "Heizen", shower_action: "Duschen", minutes: "Min",
     recovery_label: ["Wärmerück-", "gewinnung"], bypass_open: "Bypass offen", bypass_closed: "Bypass geschlossen",
     post_heater_missing: "Kein Nachheizregister eingebaut" },
@@ -499,6 +499,7 @@ const GRAPHIC_CSS = `
   .control-symbol { stroke:currentColor; stroke-width:4; stroke-linecap:round; fill:none; pointer-events:none; }
   .direction { stroke:currentColor; stroke-width:2; fill:none; }
   .led { fill:var(--line); stroke:var(--muted); } .lit { fill:var(--active); stroke:var(--active); }
+  .led.lit.info { fill:var(--info-color,#2196f3); stroke:var(--info-color,#2196f3); }
   .warning { fill:var(--error-color,#db625a); } .button { cursor:pointer; }
   [role=button]:focus .button { stroke:var(--primary-color,#369ac7); stroke-width:3; }
   [aria-disabled=true] { cursor:default; } [aria-disabled=true]:not([aria-pressed=true]) { opacity:.65; }
@@ -576,6 +577,8 @@ function renderControllerSvg(m) {
     [m.power !== null || e.status || e.climate || e.fan, g.power, m.power],
     [e.post_heating && graphicExchangerOptions(m.config.exchanger).post_heater, t.post_heating, m.flag("post_heating")],
     [e.front_heating, t.front_heating, m.flag("front_heating")],
+    // Heat-exchanger defrost is a protection mode: same LED style, neutral light-blue, never an alarm.
+    [e.cell_freeze_alarm, g.defrost, m.flag("cell_freeze_alarm"), "info"],
     [e.summer_mode, t.summer_mode, m.flag("summer_mode")],
     [e.service_needed || e.filter_warning, g.filter, m.anyFlag(["service_needed", "filter_warning"])],
     [m.config.show?.alarms !== false && ALARM_ROLES.some((r) => e[r]), g.alarm,
@@ -589,9 +592,9 @@ function renderControllerSvg(m) {
   let content = `<rect class="body" x="24" y="24" width="552" height="${height - 48}" rx="24"/>
     <path class="strip" d="M52 24H548Q576 24 576 52V88H24V52Q24 24 52 24Z"/>`
     + svgText(48, 63, m.unit.name, "title");
-  content += leds.map(([, label, active], i) => {
+  content += leds.map(([, label, active, tone], i) => {
     const x = 56 + (i % 3) * 168, y = 116 + Math.floor(i / 3) * 34;
-    return `<circle cx="${x}" cy="${y - 6}" r="6" class="led ${active ? "lit" : ""}"><title>${escapeGraphic(label)}</title></circle>`
+    return `<circle cx="${x}" cy="${y - 6}" r="6" class="led ${active ? "lit" + (tone ? " " + tone : "") : ""}"><title>${escapeGraphic(label)}</title></circle>`
       + svgText(x + 14, y, active === null ? `${label} —` : label, "muted");
   }).join("");
   content += `<g transform="translate(0 ${displayY - 174})"><rect class="lcd" x="48" y="174" width="504" height="180" rx="18"/>`
@@ -763,9 +766,8 @@ function renderExchangerSvg(m) {
     if (e.climate || e.fan_speed || e.fan) content += '<g aria-label="' + escapeGraphic(t.fan_speed) + '">' + svgText(32,655,(e.climate ? (m.level ?? "—")+" / "+m.max : m.fanPercentage ?? m.formatted("fan_speed"," %")),"muted") + '</g>';
     if (m.boost && m.config.show?.boost_remaining !== false) content += svgText(568,655,g.boost+' · '+(e.boost_remaining ? m.formatted("boost_remaining",' '+t.minutes) : g.active),"muted","end");
   }
-  if (m.on("cell_freeze_alarm")) content += svgText(300,655,g.freeze,"muted","middle");
   if (m.alarm && m.config.show?.alarms !== false) content += '<circle class="warning" cx="546" cy="218" r="7"><title>' + escapeGraphic(g.alarm) + '</title></circle>';
-  return graphicSvg(g.exchanger, content, m.duration, m.config.show_status !== false || m.on("cell_freeze_alarm") ? 676 : 650);
+  return graphicSvg(g.exchanger, content, m.duration, m.config.show_status !== false ? 676 : 650);
 }
 
 class ValloxGraphicCard extends HTMLElement {
