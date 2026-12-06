@@ -8,7 +8,7 @@
  *   - vallox (Home Assistant core, Vallox MV units over the network)
  * Built-in cards plus original inline SVG graphics. MIT licensed.
  */
-const VALLOX_DASHBOARD_VERSION = "1.2.10";
+const VALLOX_DASHBOARD_VERSION = "1.2.11";
 
 const TEXT = {
   en: {
@@ -464,8 +464,9 @@ function graphicModel(hass, config = {}, readout = 0) {
   const usableClimate = graphicAvailable(state("climate"));
   const animation = config.animation === "on" || config.animation === "off" ? config.animation : "auto";
   const reduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const heatingSlot = graphicHeatingSlot(config, e, hass);
   return { unit, e, t, g, config, value, number, on, flag, anyFlag, formatted, max, modes, level, power, alarm, efficiency,
-    readouts, selected, preset, boost, hass, animation,
+    readouts, selected, preset, heatingSlot, boost, hass, animation,
     animate: animation === "on" || (animation === "auto" && !reduceMotion),
     heating: value("climate") === "heat",
     shower: on("shower_active") || value("shower_timer") === "active",
@@ -607,9 +608,14 @@ function renderControllerSvg(m) {
   const actions = [];
   if (e.boost_switch) actions.push([m.boost ? `${g.boost} ${e.boost_remaining && m.config.show?.boost_remaining !== false ? m.formatted("boost_remaining", ` ${g.minutes}`) : g.active}` : g.boost, "boost",
     m.boost || !graphicAvailable(m.hass?.states[e.boost_switch]), m.boost]);
-  const noPost = !graphicExchangerOptions(m.config.exchanger).post_heater;
-  if (m.canHeat) actions.push([noPost ? t.post_heating : g.heat_action, "heat", noPost, noPost ? false : m.heating,
-    noPost ? g.post_heater_missing : ""]);
+  const heatingSlot = m.heatingSlot;
+  if (heatingSlot?.type === "heat" && m.canHeat) {
+    actions.push([g.heat_action, "heat", false, m.heating, ""]);
+  } else if (heatingSlot?.type === "shower") {
+    const p = heatingSlot.preset;
+    actions.push([`${g.shower_action} ${p.minutes} ${g.minutes}`, "shower_slot",
+      !graphicAvailable(m.hass.states[e.shower_boost]), m.shower, ""]);
+  }
   if (e.shower_boost && m.preset && m.config.show?.shower_boost !== false) actions.push([g.shower_action, "shower",
     !graphicAvailable(m.hass.states[e.shower_boost]), m.shower]);
   content += '<g class="actions">' + actions.map(([label, action, disabled, pressed, title]) =>
@@ -640,7 +646,45 @@ function graphicExchangerOptions(raw, strict = false) {
     if (typeof raw.post_heater === "boolean") out.post_heater = raw.post_heater;
     else if (strict) throw new Error("exchanger.post_heater: true | false");
   }
+  if (raw.post_heater_slot !== undefined) {
+    const slot = graphicPostHeaterSlotOption(raw.post_heater_slot, strict);
+    if (slot !== undefined) out.post_heater_slot = slot;
+  }
   return out;
+}
+function validShowerPreset(p) {
+  return !!(p && Number.isInteger(p.level) && p.level >= 1 && p.level <= 8
+    && Number.isInteger(p.minutes) && p.minutes > 0 && p.minutes <= 120);
+}
+function showerPresetList(config) {
+  const presets = Array.isArray(config?.shower_boost_presets) ? config.shower_boost_presets : SHOWER_PRESETS;
+  return presets.filter(validShowerPreset);
+}
+// auto | hide | { minutes, level }. Invalid values throw in strict mode and are ignored otherwise.
+function graphicPostHeaterSlotOption(raw, strict = false) {
+  if (raw === undefined || raw === null || raw === "auto") return "auto";
+  if (raw === "hide" || raw === "none" || raw === false) return "hide";
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && validShowerPreset(raw)) {
+    return { minutes: raw.minutes, level: raw.level };
+  }
+  if (strict) throw new Error("exchanger.post_heater_slot: auto | hide | { minutes, level }");
+  return undefined;
+}
+// When no post-heater is fitted, the Heating slot can show a shower-boost shortcut
+// (default: first 30-minute preset, or 30 min at level 6). Hide the slot when the
+// shower script is not configured, when show.shower_boost is false, or when the
+// option is hide. Units with a post-heater keep the Heating button.
+function graphicHeatingSlot(config, e, hass) {
+  if (graphicExchangerOptions(config?.exchanger).post_heater) return { type: "heat" };
+  const raw = config?.exchanger && typeof config.exchanger === "object" ? config.exchanger.post_heater_slot : undefined;
+  const option = graphicPostHeaterSlotOption(raw, false);
+  if (option === "hide") return null;
+  if (config?.show?.shower_boost === false) return null;
+  if (!e?.shower_boost || !hass?.states?.[e.shower_boost]) return null;
+  const preset = (option && typeof option === "object") ? option
+    : (showerPresetList(config).find((p) => p.minutes === 30) || { minutes: 30, level: 6 });
+  if (!validShowerPreset(preset)) return null;
+  return { type: "shower", preset };
 }
 function renderExchangerSvg(m) {
   const { e, t, g } = m, bypass = m.on("summer_mode");
@@ -809,6 +853,11 @@ class ValloxGraphicCard extends HTMLElement {
     if (action === "shower" && e.shower_boost && m.preset && m.config.show?.shower_boost !== false
         && graphicAvailable(this._hass.states[e.shower_boost])) {
       call = ["script", e.shower_boost.split(".")[1], { level: m.preset.level, minutes: m.preset.minutes }];
+    }
+    if (action === "shower_slot" && e.shower_boost && m.heatingSlot?.type === "shower"
+        && graphicAvailable(this._hass.states[e.shower_boost])) {
+      const p = m.heatingSlot.preset;
+      call = ["script", e.shower_boost.split(".")[1], { level: p.level, minutes: p.minutes }];
     }
     if (call) {
       try { await this._hass.callService(...call); this._error = false; }
@@ -1066,4 +1115,4 @@ if (!window.customCards.some((c) => c.type === "vallox-graphic-card")) window.cu
   preview: true,
 });
 window.valloxDashboard = { version: VALLOX_DASHBOARD_VERSION, buildSection, buildView, findUnits, SECTIONS,
-  graphicModel, renderControllerSvg, renderExchangerSvg, graphicExchangerOptions };
+  graphicModel, renderControllerSvg, renderExchangerSvg, graphicExchangerOptions, graphicHeatingSlot };
