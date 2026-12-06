@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/silviuk/vallox-dashboard.svg)](https://github.com/silviuk/vallox-dashboard/releases)
 [![Validate](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml/badge.svg)](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml)
 
-A Lovelace UI for **Vallox ventilation units** (MVHR / heat-recovery ventilation). Current release: **1.2.11**.
+A Lovelace UI for **Vallox ventilation units** (MVHR / heat-recovery ventilation). Current release: **1.3.0**.
 
 | Light theme (desktop) | Dark theme (phone) |
 |---|---|
@@ -24,7 +24,7 @@ Supported integrations (auto-discovered):
 
 ## What you get
 
-- **Graphic dashboard (recommended, 1.2.11):** a wall-controller card (status LEDs, fan speed +/−, Boost / Heating / Shower) and an animated ValloPlus-style heat-exchanger diagram. Enable it with `style: graphic`. The `animation` option is `auto`, `on` or `off`.
+- **Graphic dashboard (recommended, 1.3.0):** a wall-controller card (status LEDs, fan speed +/−, Boost / Heating / Shower) and an animated ValloPlus-style heat-exchanger diagram. Enable it with `style: graphic`. The `animation` option is `auto`, `on` or `off`.
 - **Controls:** fan speed (vallox2mqtt modes 1–8, or core profiles and fan speed), heating mode, and the boost/fireplace switch.
 - **Air temperatures:** outdoor, supply, extract and exhaust, with colour-coded icons.
 - **Heat recovery:** the unit's efficiency sensor when present; otherwise a guarded estimate `(extract − exhaust) ÷ (extract − outdoor)`, shown only when extract minus outdoor is at least **4 K**, clamped to 0–100%.
@@ -452,6 +452,7 @@ component orientation; no manual or GPL Helios/Vallox artwork or code is include
 
 ### Recent graphic updates
 
+- **1.3.0** — Defrost as a status LED next to Pre-heating; setup wizard for backend, model, heaters and entity overrides. Existing dashboards are unchanged.
 - **1.2.11** — Neutral fault code at 0; heat-exchanger defrost as a protection mode; when no post-heater is fitted, the Heating slot becomes a Shower 30 min shortcut.
 - **1.2.10** — Point-symmetric (180°) cell crossing for `layout: outdoor_right`, with an upright cell and straight exterior duct runs. The default drawing is unchanged.
 - **1.2.9** — Optional `exchanger:` layout for units such as the ValloPlus 500 SE, and a disabled Post-heating button when no post-heater is fitted.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.3.0
+
 - **Setup wizard.** The strategies now register with Home Assistant 2026.5+ (dashboards) and 2026.11+ (sections) and open a five-step wizard (integration, unit name and model, heaters, entities, review) before a dashboard is created; the graphic card gets a form editor. It writes the new optional keys `backend`, `model`, `model_name` and `heaters` (`pre`, `post`). Existing configurations are unchanged.
 - **Heaters.** `heaters.post: none | electric | water` and `heaters.pre` hide what is not installed (LED, heater symbol, tiles, history, targets). A water coil gets a drop symbol and water-heater frost wording on the Alarm LED tooltip and the error relay tile; other types never show it.
 - **Models.** Presets for ValloPlus 500 SE R and L, Vallox SE, Vallox MV and generic set the exchanger layout, supply-fan position and heater defaults, all overridable. The model label shows under the unit name on the exchanger.
