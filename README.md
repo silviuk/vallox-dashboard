@@ -88,7 +88,9 @@ All options are optional and apply to every strategy type.
 
 ### Advanced ValloxESP writes
 
-With the [advanced-writes firmware and integration](https://github.com/silviuk/valloxesp/tree/feature/advanced-register-writes), **Unit setpoints** in both overview styles includes the **Enable advanced writes** switch. Tap it twice within ten seconds. Editors appear for available number entities while the firmware reports the five-minute window open. Tap the switch again to relock. A read-only sensor stays visible whenever its editor is unavailable.
+Starting with [Vallox Dashboard 1.4.0](https://github.com/silviuk/vallox-dashboard/releases/tag/1.4.0), **Unit setpoints** in both overview styles includes **Enable advanced writes** when the integration exposes the switch. Update both the ESP firmware and the `vallox2mqtt` integration from the [advanced-writes branch](https://github.com/silviuk/valloxesp/tree/feature/advanced-register-writes). The fork's `master` tracks kotope's upstream and continues to use the standard read-only telemetry for these four settings.
+
+Tap the switch twice within ten seconds. Editors appear for available number entities while the firmware reports the five-minute window open. Tap the switch again to relock. A read-only sensor stays visible whenever its editor is unavailable.
 
 Enable the relevant number entities in Home Assistant and reload the dashboard. Preheat and defrost also require their respective per-unit firmware opt-ins. For manual mapping, use `advanced_write_lock` for the switch and `maximum_fan_speed_setting`, `preheat_setpoint_setting`, `defrost_setpoint_setting`, and `defrost_hysteresis_setting` for the numbers. The corresponding roles without `_setting` are the read-only sensors.
 
