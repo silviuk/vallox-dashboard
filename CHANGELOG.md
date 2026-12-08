@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.4.1
+
 - Keep routine controls and status tiles when their corresponding graphic is hidden. Fall back to the Tiles overview when both graphics are hidden.
 - Recheck the unit and current Boost state after confirmation. An active Shower button with an unavailable cancel script is disabled, and identical Shower presets are shown once.
 - Allow the setup wizard to map advanced write entities manually. Keep manually mapped number controls behind the write lock.
