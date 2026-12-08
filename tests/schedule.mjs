@@ -49,51 +49,77 @@ export async function testSchedule({ api, defined, hass, roles, check, context, 
   const card = new Card();
   card.setConfig({ entity });
   const id = card._id;
-  const scheduleId = `schedule.${id}`;
   const automationId = `automation.${id}`;
-  let helper;
-  let automation;
+  const profiles = new Map();
   let automationConfig;
+  let created = 0;
   const services = [];
   card._hass = {
     ...live,
     callWS: async ({ type, schedule_id, ...config }) => {
-      if (type === "schedule/list") return helper ? [helper] : [];
+      if (type === "schedule/list") return [...profiles.values()];
       if (type === "config/entity_registry/list") return [
-        { platform: "schedule", unique_id: id, entity_id: scheduleId },
-        ...(automation ? [{ platform: "automation", unique_id: id, entity_id: automationId }] : []),
+        ...[...profiles.keys()].map((key) => ({ platform: "schedule", unique_id: key, entity_id: `schedule.${key}` })),
+        ...(automationConfig ? [{ platform: "automation", unique_id: id, entity_id: automationId }] : []),
       ];
-      if (type === "schedule/create" || (type === "schedule/update" && schedule_id === id)) {
-        helper = { id, ...config };
-        return helper;
+      if (type === "automation/config") return { config: automationConfig };
+      if (type === "schedule/delete") return profiles.delete(schedule_id);
+      if (type === "schedule/create" || type === "schedule/update") {
+        const key = schedule_id ?? `test_profile_${++created}`;
+        const profile = { id: key, ...config };
+        profiles.set(key, profile);
+        return profile;
       }
       throw new Error(`Unexpected WS request ${type}`);
     },
     callApi: async (method, path, config) => {
       if (path !== `config/automation/config/${id}`) throw new Error("Wrong automation path");
-      if (method === "GET") throw { status: 404 };
-      automationConfig = config;
-      automation = true;
+      if (method === "GET") {
+        if (!automationConfig) throw { status: 404 };
+        return automationConfig;
+      }
+      automationConfig = method === "POST" ? config : undefined;
     },
     callService: async (...args) => services.push(args),
   };
-  await card._setup();
-  check(card._scheduleEntity === scheduleId && card._automationEntity === automationId, "schedule: provisions and discovers HA entities");
+  card._draftName = "Weekdays";
+  await card._create();
+  const weekdays = card._schedule.id;
+  card._draftName = "Away";
+  await card._create();
+  const away = card._schedule.id;
+  check(card._profiles.length === 2 && weekdays !== away && !automationConfig && services.length === 0,
+    "schedule: adding named drafts adds dropdown options without activating anything");
+  card._select(weekdays);
+  check(card._schedule.id === weekdays && !automationConfig, "schedule: selecting a draft only loads it for editing");
+  await card._activate();
+  check(card._active.id === weekdays && card._automationEntity === automationId, "schedule: activates the selected helper");
   check(automationConfig.actions.length === 1 && automationConfig.actions[0].action === "climate.set_fan_mode" &&
     automationConfig.actions[0].target.entity_id === entity, "schedule: automation only calls normal fan control");
   check(automationConfig.triggers.some(({ attribute }) => attribute === "next_event") &&
     automationConfig.triggers.some(({ event }) => event === "start") &&
     automationConfig.conditions[0].state === "on", "schedule: matches block boundaries and HA restart");
-  helper = { ...helper, tuesday: [block("06:00:00", "08:00:00", "2")] };
+  profiles.set(weekdays, { ...profiles.get(weekdays), tuesday: [block("06:00:00", "08:00:00", "2")] });
   card._blocks = slots;
   await card._save();
-  check(!card._dirty() && helper.monday.length === 2 && helper.tuesday.length === 1, "schedule: save preserves changes on other days");
-  helper = { ...helper, monday: [] };
+  check(!card._dirty() && profiles.get(weekdays).monday.length === 2 && profiles.get(weekdays).tuesday.length === 1,
+    "schedule: save preserves changes on other days");
+  profiles.set(weekdays, { ...profiles.get(weekdays), monday: [] });
   let conflict = false;
   try { await card._save(); } catch { conflict = true; }
   check(conflict, "schedule: save detects concurrent edits to the same day");
+  await card._load(away);
+  check(card._active.id === weekdays && card._schedule.id === away, "schedule: reload preserves the active profile while editing another");
+  await card._activate();
+  check(card._active.id === away && services.some(([, service]) => service === "turn_off"),
+    "schedule: switching profiles pauses the prior automation before replacement");
   card._hass.states[automationId] = { state: "off" };
   await card._toggle();
-  check(services[0][1] === "turn_on" && services[1][1] === "trigger" && services[1][2].skip_condition === false,
+  check(services.at(-2)[1] === "turn_on" && services.at(-1)[1] === "trigger" && services.at(-1)[2].skip_condition === false,
     "schedule: resume runs the active block with conditions enforced");
+  await card._load(weekdays);
+  await card._delete();
+  check(!profiles.has(weekdays) && card._active.id === away && automationConfig, "schedule: deleting a draft leaves the active schedule running");
+  await card._delete();
+  check(!profiles.size && !automationConfig && !card._active, "schedule: deleting the active profile removes its automation and helper");
 }

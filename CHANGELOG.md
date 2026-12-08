@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.7.0
+
+- Save multiple named weekly fan schedules. Create, load from the dropdown, edit, activate, or delete each schedule. Only the active schedule controls the fan.
+
 ## 1.6.0
 
 - Add a weekly fan schedule card with per-block speeds, the next scheduled change, and pause/resume. Home Assistant runs the schedule through its native Schedule helper and an automation using the existing fan-speed control.
