@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.7.2
+
+- Document where schedule selectors, time blocks, and actions appear on desktop and narrow cards.
+
 ## 1.7.1
 
 - Align controls across the full weekly schedule card and stack related controls on narrower cards. Collapse empty status and error space.

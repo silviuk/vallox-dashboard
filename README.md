@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/silviuk/vallox-dashboard.svg)](https://github.com/silviuk/vallox-dashboard/releases)
 [![Validate](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml/badge.svg)](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml)
 
-A Lovelace UI for **Vallox ventilation units**. Current release: **1.7.1**.
+A Lovelace UI for **Vallox ventilation units**. Current release: **1.7.2**.
 
 | Light (desktop) | Dark (phone) |
 |---|---|
@@ -94,6 +94,8 @@ The **Weekly fan schedule** card appears on both overview styles when Home Assis
 2. Select a day, add a block, enter its start and end in 24-hour `HH:MM` format, and select its fan speed. Select **Save day** before editing another day. To cross midnight, end the first block at `24:00` and start a block on the following day at `00:00`.
 3. Use **Activate selected** to run that schedule. One schedule per unit runs at a time. Picking another name from the dropdown only loads it for editing. **Next scheduled change** shows the next time and speed for the active schedule in Home Assistant’s time zone.
 4. **Pause schedule** temporarily stops the active schedule. **Resume schedule** applies the active block if there is one. **Delete selected** removes the selected schedule after confirmation. Deleting the active schedule stops scheduling until you activate another one.
+
+On wide cards, the selectors and their actions share a row. On phones, the **Saved schedules** and **Day** selectors use the full row when they have two actions, with those actions directly below. On very narrow cards, each time block wraps into two rows. **Add time block** and **Save day** stay together below the blocks.
 
 Home Assistant applies each block through the standard climate fan-speed action, including after Home Assistant starts or the unit comes back online during a block. Saving changes to an active block can apply its speed immediately. Between blocks, the unit keeps its current speed. Use the dashboard schedule or the Vallox panel’s weekly timer so two schedules do not issue competing commands. This feature uses the existing fan control and works with advanced writes locked. No CO₂ or humidity sensors are needed.
 
