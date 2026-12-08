@@ -92,6 +92,29 @@ Starting with [Vallox Dashboard 1.4.0](https://github.com/silviuk/vallox-dashboa
 
 Tap the switch twice within ten seconds. Editors appear for available number entities while the firmware reports the five-minute window open. Tap the switch again to relock. A read-only sensor stays visible whenever its editor is unavailable.
 
+The editors are Home Assistant sliders and use the number entity's range and
+step. If enabled, the bypass and fan-balance numbers also appear as sliders
+while the dashboard is unlocked. With a **ValloPlus 500 SE L or R** model
+selected, the dashboard shows a range and factory reference table alongside
+the sliders. Factory references are informational and the sliders start at the
+unit's current values.
+
+| Setting | Range | Factory / reference |
+|---|---|---|
+| Maximum fan level | 1–8 | 8 |
+| Preheat setpoint | −6 to 15 °C | 6 °C |
+| Defrost setpoint | −6 to 15 °C | 4 °C |
+| Defrost hysteresis | 1–10 K | 3 K |
+| Bypass setpoint | 0–25 °C | 12 °C |
+| Supply and extract fan balance | 0–100% (integration range) | 100% each (panel reference) |
+
+The [operating manual, §§2.11, 3.3.13–14 and 3.5](https://vallox.de/wp-content/uploads/2023/09/11_BW_ValloPlus_SE_500_f04-2011.pdf)
+does not specify a fan-balance minimum. The
+[technical manual, pp. 11–12 and 13–14](https://vallox.de/wp-content/uploads/2023/09/ValloPlus_500-SE_Technik_08_2011.pdf)
+specifies the frost-setting ranges and requires the preheat threshold to stay
+at least 1 °C above the defrost threshold. These references apply to the
+standard SE 500 and SE 500 VKL variants.
+
 Enable the relevant number entities in Home Assistant and reload the dashboard. Preheat and defrost also require their respective per-unit firmware opt-ins. To override discovery, use the wizard’s **Entities** step or map `advanced_write_lock` for the switch and `maximum_fan_speed_setting`, `preheat_setpoint_setting`, `defrost_setpoint_setting`, and `defrost_hysteresis_setting` for the numbers. The corresponding roles without `_setting` are the read-only sensors.
 
 Still images of the same sample: [light](images/graphic-light.png) · [dark](images/graphic-dark.png) · phone [light](images/graphic-mobile-light.png) · [dark](images/graphic-mobile-dark.png) · [German](images/graphic-mobile-de.png).

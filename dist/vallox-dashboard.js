@@ -40,6 +40,9 @@ const TEXT = {
     defrost_hysteresis: "Defrost hysteresis", post_heating_target: "Post-heating target", maximum_fan_speed: "Maximum fan level",
     editable_unit_setpoints: "Unit setpoints", advanced_write_lock: "Enable advanced writes",
     advanced_write_hint: "Tap the switch twice within 10 seconds to unlock edits for five minutes.",
+    slider_reference: "ValloPlus 500 SE settings", slider_minimum: "Min", slider_maximum: "Max",
+    slider_default: "Factory / reference", fan_balance_reference: "Fan balance uses the integration’s 0–100% range. The panel manual shows 100% as the reference without specifying a minimum.",
+    frost_slider_note: "Keep the preheat threshold at least 1 °C above the defrost threshold.",
     temperature_flow: "Temperature flow", shower_boost: "Shower boost", shower_timer: "Shower boost time left",
     shower_cancel: "Cancel shower boost", level: "Level", minutes: "min",
     auto_humidity: "Auto humidity boost", auto_humidity_enabled: "Enable humidity boost",
@@ -78,6 +81,9 @@ const TEXT = {
     defrost_hysteresis: "Abtau-Hysterese", post_heating_target: "Nachheiz-Sollwert", maximum_fan_speed: "Maximale Lüfterstufe",
     editable_unit_setpoints: "Geräte-Sollwerte", advanced_write_lock: "Erweiterte Änderungen erlauben",
     advanced_write_hint: "Schalter innerhalb von 10 Sekunden zweimal antippen, um Änderungen fünf Minuten lang zu erlauben.",
+    slider_reference: "ValloPlus 500 SE Einstellungen", slider_minimum: "Min.", slider_maximum: "Max.",
+    slider_default: "Werk / Referenz", fan_balance_reference: "Der Ventilatorabgleich nutzt den Integrationsbereich von 0 bis 100 %. Die Bedienungsanleitung zeigt 100 % als Referenz und nennt keine Untergrenze.",
+    frost_slider_note: "Den Vorheiz-Grenzwert mindestens 1 °C höher als den Abtau-Grenzwert einstellen.",
     temperature_flow: "Temperaturfluss", shower_boost: "Dusch-Boost", shower_timer: "Dusch-Boost Restzeit",
     shower_cancel: "Dusch-Boost abbrechen", level: "Stufe", minutes: "Min.",
     auto_humidity: "Automatischer Feuchte-Boost", auto_humidity_enabled: "Feuchte-Boost aktivieren",
@@ -117,7 +123,7 @@ const MQTT_PATTERNS = [
   ["sensor", /defrost_setpoint$/, "defrost_setpoint"], ["sensor", /defrost_hysteresis$/, "defrost_hysteresis"],
   ["sensor", /post_heating_target$/, "post_heating_target"], ["sensor", /(maximum|max)_fan_speed$/, "maximum_fan_speed"],
   // kotope valloxesp 2.0.0 turns the bypass setpoint into a writable number and adds the fan balance numbers.
-  ["number", /bypass_setpoint$/, "bypass_setpoint"], ["number", /motor_in_percent$/, "motor_in_percent"],
+  ["number", /bypass_setpoint$/, "bypass_setpoint_setting"], ["number", /motor_in_percent$/, "motor_in_percent"],
   ["number", /motor_out_percent$/, "motor_out_percent"],
   ["number", /(maximum|max)_fan_(speed|level)$/, "maximum_fan_speed_setting"],
   ["number", /preheat_setpoint$/, "preheat_setpoint_setting"],
@@ -157,6 +163,16 @@ const ALARM_ROLES = ["filter_warning", "error_relay", "fault_code"];
 const SETPOINT_ROLES = ["bypass_setpoint", "preheat_setpoint", "defrost_setpoint", "defrost_hysteresis", "post_heating_target", "maximum_fan_speed",
   "motor_in_percent", "motor_out_percent"];
 const ADVANCED_SETPOINT_ROLES = ["maximum_fan_speed", "preheat_setpoint", "defrost_setpoint", "defrost_hysteresis"];
+const FAN_BALANCE_ROLES = ["motor_in_percent", "motor_out_percent"];
+const VALLOPLUS_500_SE_REFERENCES = {
+  maximum_fan_speed: ["1", "8", "8"],
+  preheat_setpoint: ["−6 °C", "15 °C", "6 °C"],
+  defrost_setpoint: ["−6 °C", "15 °C", "4 °C"],
+  defrost_hysteresis: ["1 K", "10 K", "3 K"],
+  bypass_setpoint: ["0 °C", "25 °C", "12 °C"],
+  motor_in_percent: ["0%", "100%", "100%"],
+  motor_out_percent: ["0%", "100%", "100%"],
+};
 const SHOWER_PRESETS = [{ minutes: 15, level: 6 }, { minutes: 15, level: 7 }, { minutes: 30, level: 6 }, { minutes: 30, level: 7 }];
 // Built-in fireplace/boost (manual §2.16): boost raises the fan to the configured
 // maximum for 45 minutes; fireplace stops the extract fan for 15 minutes.
@@ -476,6 +492,10 @@ function findUnits(hass, backend = "auto", deviceId = null) {
     const role = roleOf(ent, st, generic);
     if (role && !unit.e[role]) unit.e[role] = ent.entity_id;
   }
+  for (const { e } of units.values()) {
+    // Older dashboards expect the number under this role when there is no sensor.
+    if (!e.bypass_setpoint && e.bypass_setpoint_setting) e.bypass_setpoint = e.bypass_setpoint_setting;
+  }
   return [...units.values()].sort((a, b) =>
     PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform) || a.name.localeCompare(b.name));
 }
@@ -552,10 +572,11 @@ function group(title, icon, cards) {
   return list.length ? [heading(title, icon, [], "subtitle"), ...list] : [];
 }
 
-function unitSetpointCards(hass, e, t) {
+function unitSetpointCards(hass, e, t, config) {
   const lock = e.advanced_write_lock;
   const isSwitch = lock?.startsWith("switch.") && exists(hass, lock);
   const cards = [];
+  const editors = [];
   if (isSwitch) {
     cards.push(tile(hass, lock, t.advanced_write_lock, {
       ...FULL, icon: "mdi:lock-open-check-outline",
@@ -567,9 +588,14 @@ function unitSetpointCards(hass, e, t) {
     });
   }
   for (const role of SETPOINT_ROLES) {
-    const manualNumber = ADVANCED_SETPOINT_ROLES.includes(role) && e[role]?.startsWith("number.");
-    const setting = manualNumber ? e[role] : ADVANCED_SETPOINT_ROLES.includes(role) ? e[`${role}_setting`] : null;
+    const hasDistinctSetting = ADVANCED_SETPOINT_ROLES.includes(role) || role === "bypass_setpoint";
+    const manualNumber = e[role]?.startsWith("number.");
+    const setting = manualNumber && role !== "post_heating_target" ? e[role] : hasDistinctSetting ? e[`${role}_setting`] : null;
     const options = { icon: "mdi:tune", tap_action: { action: "more-info" } };
+    if (!isSwitch && (role === "bypass_setpoint" || FAN_BALANCE_ROLES.includes(role))) {
+      cards.push(tile(hass, e[role] || setting, t[role], options));
+      continue;
+    }
     if (!setting?.startsWith("number.") || !exists(hass, setting)) {
       cards.push(tile(hass, e[role], t[role], options));
       continue;
@@ -579,7 +605,7 @@ function unitSetpointCards(hass, e, t) {
     const editable = isSwitch ? [
       ...isOn(lock), { condition: "state", entity: setting, state_not: inactive },
     ] : null;
-    const sensor = !manualNumber && exists(hass, e[role]) ? e[role] : null;
+    const sensor = e[role]?.startsWith("sensor.") && exists(hass, e[role]) ? e[role] : null;
     const readout = sensor || setting;
     const readOnly = sensor ? options : {
       ...options, tap_action: { action: "none" }, icon_tap_action: { action: "none" },
@@ -587,8 +613,9 @@ function unitSetpointCards(hass, e, t) {
     };
     if (editable) {
       cards.push(tile(hass, setting, t[role], {
-        ...options, features: [{ type: "numeric-input", style: "buttons" }], visibility: editable,
+        ...options, ...FULL, features: [{ type: "numeric-input", style: "slider" }], visibility: editable,
       }));
+      editors.push({ role, entity: setting });
       readOnly.visibility = [{
         condition: "or", conditions: [
           { condition: "state", entity: lock, state_not: "on" },
@@ -602,6 +629,25 @@ function unitSetpointCards(hass, e, t) {
       ];
     }
     cards.push(tile(hass, readout, t[role], readOnly));
+  }
+  if (["valloplus_500_se_l", "valloplus_500_se_r"].includes(config.model)) {
+    const rows = editors.filter(({ role, entity }) => VALLOPLUS_500_SE_REFERENCES[role] && /^number\.[a-z0-9_]+$/.test(entity));
+    if (rows.length) {
+      const table = [
+        `**${t.slider_reference}**`, "",
+        `| | ${t.slider_minimum} | ${t.slider_maximum} | ${t.slider_default} |`,
+        "| --- | ---: | ---: | ---: |",
+      ].join("\n") + rows.map(({ role, entity }) =>
+        `{% if has_value('${entity}') %}\n| ${t[role]} | ${VALLOPLUS_500_SE_REFERENCES[role].join(" | ")} |{% endif %}`).join("");
+      const content = [table];
+      if (rows.some(({ role }) => FAN_BALANCE_ROLES.includes(role))) content.push("", t.fan_balance_reference);
+      if (rows.some(({ role }) => role === "preheat_setpoint" || role === "defrost_setpoint")) content.push("", t.frost_slider_note);
+      cards.push({
+        type: "markdown", ...FULL, content: content.join("\n"),
+        visibility: [...isOn(lock), { condition: "or", conditions: rows.map(({ entity }) =>
+          ({ condition: "state", entity, state_not: ["unknown", "unavailable"] })) }],
+      });
+    }
   }
   return group(isSwitch ? t.editable_unit_setpoints : t.unit_setpoints, "mdi:thermometer-lines", cards);
 }
@@ -1460,7 +1506,7 @@ const BUILDERS = {
         tile(hass, e.target_away, t.target_away, { ...THIRD, features: [{ type: "numeric-input", style: "buttons" }] }),
         tile(hass, e.target_boost, t.target_boost, { ...THIRD, features: [{ type: "numeric-input", style: "buttons" }] }),
       ]),
-      ...(show.unit_setpoints !== false ? unitSetpointCards(hass, e, t) : []),
+      ...(show.unit_setpoints !== false ? unitSetpointCards(hass, e, t, config) : []),
       ...group(t.status, "mdi:list-status", [
         tile(hass, e.motor_in, t.motor_in, { icon: "mdi:fan-chevron-down", color: "blue" }),
         tile(hass, e.motor_out, t.motor_out, { icon: "mdi:fan-chevron-up", color: "blue" }),

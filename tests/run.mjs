@@ -238,6 +238,32 @@ check(advancedWithoutSensor.cards.some((c) => c.entity === settings.maximum_fan_
 check(!references(api.buildSection(advanced, {heaters: {pre: false}})).has(settings.preheat_setpoint),
   "disabled preheater hides the writable preheat role");
 check(api.graphicModel(advanced).max === 6, "graphic fan limit uses the writable entity's reported setting");
+const optionalSettings = [
+  addMqttEntity("number.ventilation_bypass_setpoint", "12", "Ventilation Bypass Setpoint"),
+  addMqttEntity("number.ventilation_motor_in_percent", "100", "Ventilation Motor In Percent"),
+  addMqttEntity("number.ventilation_motor_out_percent", "100", "Ventilation Motor Out Percent"),
+];
+const sliderIds = [...Object.values(settings), ...optionalSettings];
+for (const model of ["valloplus_500_se_l", "valloplus_500_se_r"]) {
+  for (const style of ["tiles", "graphic"]) {
+    const cards = api.buildSection(advanced, { model, style }).cards;
+    const sliders = cards.filter((c) => sliderIds.includes(c.entity) && c.features?.some((f) =>
+      f.type === "numeric-input" && f.style === "slider"));
+    const reference = cards.find((c) => c.content?.includes(labels.en.slider_reference));
+    const visible = (card) => card?.visibility?.every((c) => conditionMatches(c, advanced.states));
+    advanced.states[lock].state = "off";
+    check(sliders.length === 7 && !sliders.some(visible) && !visible(reference)
+      && cards.some((c) => c.entity === roles.bypass_setpoint && visible(c)),
+      `${model} ${style}: locked settings keep the legacy bypass readout and hide all seven sliders`);
+    advanced.states[lock].state = "on";
+    check(sliders.every(visible) && visible(reference)
+      && ["1 | 8 | 8", "−6 °C | 15 °C | 6 °C", "−6 °C | 15 °C | 4 °C", "1 K | 10 K | 3 K",
+        "0 °C | 25 °C | 12 °C", "0% | 100% | 100%"].every((range) => reference.content.includes(range)),
+      `${model} ${style}: unlocked sliders include all manual references`);
+  }
+}
+check(!api.buildSection(advanced, {}).cards.some((c) => c.content?.includes(labels.en.slider_reference)),
+  "ValloPlus 500 SE references are not displayed for a generic model");
 const manualMax = addMqttEntity("number.custom_ventilation_limit", "5", "Custom ventilation limit");
 const manualCards = api.buildSection(advanced, { entities: { maximum_fan_speed: manualMax } }).cards;
 check(manualCards.some((c) => c.entity === manualMax && c.features?.length && c.visibility[0].entity === lock)

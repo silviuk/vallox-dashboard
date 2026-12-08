@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add lock-gated sliders for supported ValloxESP settings, including bypass and fan balance when their number entities are enabled. The ValloPlus 500 SE L/R profiles show manual ranges and factory references while unlocked.
+
 ## 1.4.1
 
 - Keep routine controls and status tiles when their corresponding graphic is hidden. Fall back to the Tiles overview when both graphics are hidden.
