@@ -8,7 +8,7 @@
  *   - vallox (Home Assistant core, Vallox MV units over the network)
  * Built-in cards plus original inline SVG graphics. MIT licensed.
  */
-const VALLOX_DASHBOARD_VERSION = "1.7.0";
+const VALLOX_DASHBOARD_VERSION = "1.7.1";
 
 const TEXT = {
   en: {
@@ -1928,50 +1928,69 @@ class ValloxFanScheduleCard extends HTMLElement {
     const locale = this._hass?.locale?.language;
     const escape = escapeGraphic;
     root.innerHTML = `<style>
-      ha-card { padding: 16px; }
-      h2 { font-size: 1.15rem; margin: 0 0 8px; }
-      p { margin: 8px 0; color: var(--secondary-text-color); }
+      :host { display: block; min-width: 0; container-type: inline-size; }
+      ha-card { display: grid; gap: 12px; padding: 16px; }
+      h2, p { margin: 0; }
+      h2 { font-size: 1.15rem; }
+      p { color: var(--secondary-text-color); overflow-wrap: anywhere; }
+      p:empty { display: none; }
+      .summary { display: grid; gap: 4px; }
       #error { color: var(--error-color); }
-      fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+      fieldset { display: grid; gap: 12px; border: 0; margin: 0; padding: 0; min-width: 0; }
+      .editor { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
       label { display: grid; gap: 4px; min-width: 0; }
       input, select, button { box-sizing: border-box; min-height: 36px; border: 1px solid var(--divider-color);
+        width: 100%; min-width: 0;
         border-radius: 6px; padding: 4px 8px; font: inherit; color: var(--primary-text-color);
         background: var(--card-background-color); }
-      input { width: 100%; }
       button { cursor: pointer; }
       button:disabled { opacity: .55; cursor: default; }
       button[data-action="save"] { color: var(--text-primary-color); background: var(--primary-color); }
-      .block, .actions { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin-top: 12px; }
-      .block label { flex: 1 1 4.4rem; }
-      .block button { flex: 0 0 auto; }
-      select { width: 100%; }
+      .row, .buttons, .block, .footer { display: grid; gap: 8px; align-items: end; }
+      .row { grid-template-columns: minmax(0, 1fr) auto; }
+      .buttons { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch; }
+      .block { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
+      .footer { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+      .hint { font-size: .9em; }
+      @container (max-width: 430px) {
+        .row:has(.buttons > :nth-child(2)) { grid-template-columns: minmax(0, 1fr); }
+      }
+      @container (max-width: 320px) {
+        ha-card { padding: 12px; }
+        .block { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
     </style><ha-card>
-      <h2>Weekly fan schedule</h2>
-      <p id="status" role="status">${this._busy ? "Working…" : ""}</p>
-      <p id="error" role="alert">${escape(this._error || "")}</p>
+      <div class="summary">
+        <h2>Weekly fan schedule</h2>
+        <p id="status" role="status">${this._busy ? "Working…" : ""}</p>
+        <p id="error" role="alert">${escape(this._error || "")}</p>
+      </div>
       ${admin ? `<fieldset ${disabled}>
-        <div class="actions">
+        <div class="row">
           <label>Saved schedules <select data-field="profile" ${this._profiles.length ? "" : "disabled"}>
             ${this._profiles.length ? this._profiles.map((profile) => `<option value="${escape(profile.id)}"
               ${profile.id === this._schedule?.id ? "selected" : ""}>${escape(this._profileName(profile))}
               ${profile.id === this._active?.id ? " (active)" : ""}</option>`).join("") : "<option>No saved schedules</option>"}
           </select></label>
-          ${this._active ? '<button data-action="toggle">Pause schedule</button>' : ""}
-          <button data-action="refresh">Reload</button>
+          <div class="buttons">
+            ${this._active ? '<button data-action="toggle">Pause schedule</button>' : ""}
+            <button data-action="refresh">Reload</button>
+          </div>
         </div>
-        <div class="actions">
+        <div class="row">
           <label>New schedule name <input maxlength="50" data-field="name" value="${escape(this._draftName)}"></label>
           <button data-action="create">Add schedule</button>
         </div>
-        ${edit ? `<div class="actions">
-          ${this._schedule.id === this._active?.id ? "" : '<button data-action="activate">Activate selected</button>'}
-          <button data-action="delete">Delete selected</button>
-        </div>
-        <div class="actions">
-        <label>Day <select data-field="day">${FAN_SCHEDULE_DAYS.map((day, i) => {
-          const label = fanScheduleWeekday(i, locale);
-          return `<option value="${day}" ${day === this._day ? "selected" : ""}>${escape(label)}</option>`;
-        }).join("")}</select></label>
+        ${edit ? `<div class="editor">
+        <div class="row">
+          <label>Day <select data-field="day">${FAN_SCHEDULE_DAYS.map((day, i) => {
+            const label = fanScheduleWeekday(i, locale);
+            return `<option value="${day}" ${day === this._day ? "selected" : ""}>${escape(label)}</option>`;
+          }).join("")}</select></label>
+          <div class="buttons">
+            ${this._schedule.id === this._active?.id ? "" : '<button data-action="activate">Activate selected</button>'}
+            <button data-action="delete">Delete selected</button>
+          </div>
         </div>
         ${this._blocks.map(({ from, to, data }, i) => `<div class="block">
           <label>Start <input placeholder="HH:MM" maxlength="5" data-index="${i}" data-field="from" value="${escape(from)}"></label>
@@ -1980,9 +1999,10 @@ class ValloxFanScheduleCard extends HTMLElement {
             <option value="">Select</option>${levels.map((level) => `<option ${level === String(data[FAN_SCHEDULE_LEVEL]) ? "selected" : ""}>${level}</option>`).join("")}</select></label>
           <button data-action="remove" data-index="${i}" aria-label="Remove block ${i + 1}">Remove</button>
         </div>`).join("")}
-        <div class="actions"><button data-action="add">Add time block</button>
+        <div class="footer"><button data-action="add">Add time block</button>
           <button data-action="save" ${levels.length ? "" : "disabled"}>Save day</button></div>
-        <p>Use 24:00 for midnight. Between blocks, the fan keeps its current speed.</p>` : ""}
+        <p class="hint">Use 24:00 for midnight. Between blocks, the fan keeps its current speed.</p>
+        </div>` : ""}
       </fieldset>` : "<p>Sign in as a Home Assistant administrator to manage schedules.</p>"}
     </ha-card>`;
     this._status();

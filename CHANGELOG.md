@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.7.1
+
+- Align controls across the full weekly schedule card and stack related controls on narrower cards. Collapse empty status and error space.
+
 ## 1.7.0
 
 - Save multiple named weekly fan schedules. Create, load from the dropdown, edit, activate, or delete each schedule. Only the active schedule controls the fan.
