@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.6.0
+
+- Add a weekly fan schedule card with per-block speeds, the next scheduled change, and pause/resume. Home Assistant runs the schedule through its native Schedule helper and an automation using the existing fan-speed control.
+
 ## 1.5.0
 
 - Add lock-gated sliders for supported ValloxESP settings, including bypass and fan balance when their number entities are enabled. The ValloPlus 500 SE L/R profiles show manual ranges and factory references while unlocked.

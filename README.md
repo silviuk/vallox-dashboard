@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/silviuk/vallox-dashboard.svg)](https://github.com/silviuk/vallox-dashboard/releases)
 [![Validate](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml/badge.svg)](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml)
 
-A Lovelace UI for **Vallox ventilation units**. Current release: **1.5.0**.
+A Lovelace UI for **Vallox ventilation units**. Current release: **1.6.0**.
 
 | Light (desktop) | Dark (phone) |
 |---|---|
@@ -84,7 +84,19 @@ All options are optional and apply to every strategy type.
 
 **Roles** for `entities`: `climate`, `fan`, `boost_switch`, `switch_type`, `profile`, `profile_duration`, `fan_speed`, `outdoor`, `supply`, `extract`, `exhaust`, `supply_cell`, `efficiency`, `humidity`, `humidity_2`, `co2`, `status`, `motor_in`, `motor_out`, `front_heating`, `post_heating`, `summer_mode`, `bypass_locked`, `cell_state`, `supply_fan_rpm`, `extract_fan_rpm`, `service_counter`, `service_needed`, `filter_time`, `filter_date`, `target_home`, `target_away`, `target_boost`, `filter_warning`, `error_relay`, `fault_code`, `cell_freeze_alarm`, `boost_remaining`, `bypass_setpoint`, `preheat_setpoint`, `defrost_setpoint`, `defrost_hysteresis`, `post_heating_target`, `maximum_fan_speed`, `motor_in_percent`, `motor_out_percent`, plus the [package](#optional-package) roles below.
 
-`show` keys: `alarms`, `boost_remaining`, `unit_setpoints`, `temperature_flow`, `shower_boost`, `auto_humidity`; for graphic also `controller` and `exchanger`. `temperature_flow` defaults on only when a 1.2 extra also exists, so older units keep their 1.0 layout; set `true` to opt in.
+`show` keys: `alarms`, `boost_remaining`, `unit_setpoints`, `temperature_flow`, `shower_boost`, `auto_humidity`, `fan_schedule`; for graphic also `controller` and `exchanger`. `temperature_flow` defaults on only when a 1.2 extra also exists, so older units keep their 1.0 layout; set `true` to opt in.
+
+### Weekly fan scheduling
+
+The **Weekly fan schedule** card appears on both overview styles when Home Assistant has the Schedule integration and the climate entity exposes numeric fan modes such as vallox2mqtt levels 1–8.
+
+1. As a Home Assistant administrator, select **Set up weekly schedule** to create the empty Schedule helper and its automation. If your installation omits the Schedule integration, load it first by adding a Schedule helper in **Settings → Devices & services → Helpers**.
+2. Select a day, add a block, enter its start and end in 24-hour `HH:MM` format, and select its fan speed. Select **Save day** before editing another day. To cross midnight, end the first block at `24:00` and start a block on the following day at `00:00`.
+3. Check **Next scheduled change** for the upcoming time and speed in Home Assistant’s time zone. **Pause schedule** disables the automation. **Resume schedule** applies the active block if there is one.
+
+Home Assistant applies each block through the standard climate fan-speed action, including after Home Assistant starts or the unit comes back online during a block. Saving changes to an active block can apply its speed immediately. Between blocks, the unit keeps its current speed. Use the dashboard schedule or the Vallox panel’s weekly timer so two schedules do not issue competing commands. This feature uses the existing fan control and works with advanced writes locked. No CO₂ or humidity sensors are needed.
+
+You can find the helper and automation under **Settings → Devices & services → Helpers** and **Settings → Automations & scenes**. Hiding the card with `show: { fan_schedule: false }` leaves the automation running. Pause it first if you want to stop scheduling. For a manually configured view, add `type: custom:vallox-fan-schedule-card` with `entity: climate.your_vallox`.
 
 ### Advanced ValloxESP writes
 
@@ -132,7 +144,7 @@ The exchanger is an orientation drawing (original MIT artwork), not an installat
 
 ## Optional package
 
-[packages/vallox_shower_boost.yaml](packages/vallox_shower_boost.yaml) adds timed shower boosts and optional auto humidity boost for HA 2025.1+ and vallox2mqtt fan modes 1–8. The dashboard does not create helpers; tiles appear when these entities exist (or are mapped with `entities`):
+[packages/vallox_shower_boost.yaml](packages/vallox_shower_boost.yaml) adds timed shower boosts and optional auto humidity boost for HA 2025.1+ and vallox2mqtt fan modes 1–8. The boost tiles appear when the package entities exist (or are mapped with `entities`):
 
 | Role | Default entity |
 |---|---|

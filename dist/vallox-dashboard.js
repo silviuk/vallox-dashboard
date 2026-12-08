@@ -8,7 +8,7 @@
  *   - vallox (Home Assistant core, Vallox MV units over the network)
  * Built-in cards plus original inline SVG graphics. MIT licensed.
  */
-const VALLOX_DASHBOARD_VERSION = "1.5.0";
+const VALLOX_DASHBOARD_VERSION = "1.6.0";
 
 const TEXT = {
   en: {
@@ -1422,7 +1422,7 @@ function graphicOverview(hass, u, t, config) {
     ...(exchanger ? ["motor_in", "motor_out", "front_heating", "post_heating", "summer_mode"] : []),
   ];
   const ids = new Set(duplicate.map((r) => u.e[r]).filter(Boolean));
-  let cards = base.cards.filter((c) => !(c.entity && ids.has(c.entity)) &&
+  let cards = base.cards.filter((c) => !(c.type === "tile" && c.entity && ids.has(c.entity)) &&
     !(c.content && (c.content.includes(t.temperature_flow) || c.content.includes(t.efficiency))));
   // vallox2mqtt sets mdi:air-conditioner on binary_sensor.ventilation (the status
   // role). A heading badge for that entity is rendered by Home Assistant as "A/C"
@@ -1483,6 +1483,10 @@ const BUILDERS = {
       } : null,
       show.alarms !== false ? alarmBanner(hass, e, t) : null,
       ...controlCards(hass, u, t, config),
+      show.fan_schedule !== false && hass.config?.components?.includes("schedule") &&
+        fanScheduleLevels(hass, e.climate).length ? {
+          type: "custom:vallox-fan-schedule-card", entity: e.climate, ...FULL,
+        } : null,
       flow ? temperatureFlow(hass, e, t) : null,
       ...(show.shower_boost !== false ? showerCards(hass, e, t, config) : []),
       ...(show.auto_humidity !== false ? humidityCards(hass, e, t) : []),
@@ -1559,6 +1563,340 @@ const BUILDERS = {
 
 function errorSection(message) {
   return { type: "grid", cards: [{ type: "markdown", content: `<ha-alert alert-type="warning">${message}</ha-alert>` }] };
+}
+
+const FAN_SCHEDULE_DAYS = [
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+];
+const FAN_SCHEDULE_LEVEL = "vallox_fan_speed";
+const FAN_SCHEDULE_MARKER = "Managed by Vallox Dashboard. Applies the weekly fan schedule.";
+
+function fanScheduleLevels(hass, entity) {
+  const modes = hass.states[entity]?.attributes?.fan_modes;
+  return Array.isArray(modes) ? modes.filter((mode) => typeof mode === "string" && /^[1-8]$/.test(mode)) : [];
+}
+
+function fanScheduleTime(value) {
+  if (value === "23:59:59.999999" || value === "24:00:00") return "24:00";
+  return String(value || "").replace(/^(\d\d:\d\d):00$/, "$1");
+}
+
+function validateFanScheduleBlocks(blocks, levels) {
+  const ordered = blocks.map(({ from, to, data }) => ({ from: fanScheduleTime(from), to: fanScheduleTime(to), data }));
+  const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (ordered.some(({ from, to }) => !time.test(from) || !(time.test(to) || to === "24:00") || from >= to)) {
+    throw new Error("Enter a start and end in HH:MM, with the end after the start. Use 24:00 for midnight.");
+  }
+  if (ordered.some(({ data }) => !levels.includes(String(data?.[FAN_SCHEDULE_LEVEL])))) {
+    throw new Error("Select an available fan speed for every block.");
+  }
+  ordered.sort((a, b) => a.from.localeCompare(b.from));
+  if (ordered.some((block, index) => index > 0 && block.from < ordered[index - 1].to)) {
+    throw new Error("Time blocks on the same day cannot overlap.");
+  }
+  return ordered.map(({ from, to, data }) => ({ from: `${from}:00`, to: `${to}:00`, data }));
+}
+
+function nextFanScheduleBlock(schedule, date, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone, weekday: "long", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+  }).formatToParts(date);
+  const part = (type) => parts.find((p) => p.type === type).value;
+  const firstDay = FAN_SCHEDULE_DAYS.indexOf(part("weekday").toLowerCase());
+  const time = `${part("hour")}:${part("minute")}`;
+  for (let offset = 0; offset <= 7; offset++) {
+    const day = (firstDay + offset) % 7;
+    const block = (schedule[FAN_SCHEDULE_DAYS[day]] || []).filter(({ from, data }) =>
+      /^[1-8]$/.test(String(data?.[FAN_SCHEDULE_LEVEL])) && (offset > 0 || fanScheduleTime(from) >= time)
+    ).sort((a, b) => a.from.localeCompare(b.from))[0];
+    if (block) return { day, time: fanScheduleTime(block.from), level: block.data[FAN_SCHEDULE_LEVEL],
+      atNextEvent: offset === 0 && fanScheduleTime(block.from) === time };
+  }
+  return null;
+}
+
+function fanScheduleWeekday(day, locale) {
+  // January 5, 2026 was a Monday. The date is only used to localize weekday labels.
+  return new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" })
+    .format(new Date(Date.UTC(2026, 0, 5 + day)));
+}
+
+function fanScheduleAutomation(climate, schedule, alias) {
+  const speed = `state_attr('${schedule}', '${FAN_SCHEDULE_LEVEL}') | string`;
+  const current = `state_attr('${climate}', 'fan_mode')`;
+  return {
+    alias,
+    description: FAN_SCHEDULE_MARKER,
+    mode: "single",
+    triggers: [
+      { platform: "state", entity_id: schedule, attribute: "next_event" },
+      { platform: "state", entity_id: schedule, attribute: FAN_SCHEDULE_LEVEL },
+      { platform: "homeassistant", event: "start" },
+      { platform: "state", entity_id: climate, from: ["unknown", "unavailable", "off"] },
+    ],
+    conditions: [
+      { condition: "state", entity_id: schedule, state: "on" },
+      { condition: "template", value_template:
+        `{{ states('${climate}') not in ['unknown', 'unavailable', 'off'] and ${speed} in ['1','2','3','4','5','6','7','8'] and ${speed} in (state_attr('${climate}', 'fan_modes') or []) and ${speed} != ${current} }}` },
+    ],
+    actions: [{
+      action: "climate.set_fan_mode", target: { entity_id: climate }, data: { fan_mode: `{{ ${speed} }}` },
+    }],
+  };
+}
+
+class ValloxFanScheduleCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._day = "monday";
+    this._blocks = [];
+    this._loaded = false;
+  }
+
+  setConfig(config) {
+    if (!/^climate\.[a-z0-9_]+$/.test(config.entity)) throw new Error("A climate entity is required.");
+    this._entity = config.entity;
+    this._id = `vallox_weekly_${config.entity.split(".")[1]}`;
+    this._name = `Vallox weekly ${config.entity.split(".")[1].replace(/_/g, " ")}`;
+    this._path = `config/automation/config/${this._id}`;
+    const root = this.shadowRoot;
+    root.onclick = (event) => {
+      const { action, index } = event.target.dataset;
+      if (action === "setup") this._run(() => this._setup());
+      if (action === "refresh" && (!this._dirty() || window.confirm("Discard unsaved changes for this day?"))) {
+        this._run(() => this._load());
+      }
+      if (action === "save") this._run(() => this._save());
+      if (action === "toggle") this._run(() => this._toggle());
+      if (action === "add") {
+        this._blocks.push({ from: "", to: "", data: { [FAN_SCHEDULE_LEVEL]: "" } });
+        this._render();
+        root.querySelector(`input[data-index="${this._blocks.length - 1}"]`)?.focus();
+      }
+      if (action === "remove") {
+        this._blocks.splice(Number(index), 1);
+        this._render();
+        root.querySelector('[data-action="add"]')?.focus();
+      }
+    };
+    root.oninput = (event) => {
+      const node = event.target;
+      const { index, field } = node.dataset;
+      if (field === "day") {
+        if (this._dirty() && !window.confirm("Discard unsaved changes for this day?")) {
+          node.value = this._day;
+          return;
+        }
+        this._day = node.value;
+        this._resetBlocks();
+        this._render();
+        root.querySelector('[data-field="day"]')?.focus();
+      } else if (field === "speed") {
+        this._blocks[index].data[FAN_SCHEDULE_LEVEL] = node.value;
+      } else if (field) {
+        this._blocks[index][field] = node.value;
+      }
+    };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._entity) return;
+    if (!this._loaded && !this._busy) void this._run(() => this._load());
+    this._status();
+  }
+
+  getGridOptions() { return { columns: 12, rows: "auto", min_columns: 6 }; }
+
+  async _run(work) {
+    if (this._busy) return;
+    this._busy = true;
+    this._error = "";
+    this._render();
+    try { await work(); }
+    catch (error) { this._error = error?.message || String(error); }
+    finally {
+      this._busy = false;
+      this._loaded = true;
+      this._render();
+    }
+  }
+
+  async _findSchedule() {
+    const schedules = await this._hass.callWS({ type: "schedule/list" });
+    return schedules.find((schedule) => schedule.id === this._id);
+  }
+
+  async _load() {
+    this._schedule = await this._findSchedule();
+    this._scheduleEntity = null;
+    this._automationEntity = null;
+    if (this._schedule) {
+      const entries = await this._hass.callWS({ type: "config/entity_registry/list" });
+      this._scheduleEntity = entries.find((entry) => entry.platform === "schedule" && entry.unique_id === this._id)?.entity_id;
+      this._automationEntity = entries.find((entry) => entry.platform === "automation" && entry.unique_id === this._id)?.entity_id;
+    }
+    this._resetBlocks();
+  }
+
+  _resetBlocks() {
+    this._blocks = (this._schedule?.[this._day] || []).map(({ from, to, data }) =>
+      ({ from: fanScheduleTime(from), to: fanScheduleTime(to), data: { ...data } }));
+  }
+
+  _dirty() {
+    const saved = this._schedule?.[this._day] || [];
+    return saved.length !== this._blocks.length || saved.some(({ from, to, data }, i) => {
+      const block = this._blocks[i];
+      return fanScheduleTime(from) !== block.from || fanScheduleTime(to) !== block.to ||
+        String(data?.[FAN_SCHEDULE_LEVEL] ?? "") !== String(block.data[FAN_SCHEDULE_LEVEL] ?? "");
+    });
+  }
+
+  async _setup() {
+    await this._load();
+    if (this._schedule && !this._automationEntity &&
+        (this._schedule.name !== this._name || FAN_SCHEDULE_DAYS.some((day) => this._schedule[day]?.length))) {
+      throw new Error("This schedule ID is already in use.");
+    }
+    if (!this._schedule) {
+      const created = await this._hass.callWS({ type: "schedule/create", name: this._name, icon: "mdi:fan-clock" });
+      if (created.id !== this._id) {
+        await this._hass.callWS({ type: "schedule/delete", schedule_id: created.id });
+        throw new Error("This schedule ID is already in use.");
+      }
+      await this._load();
+    }
+    if (!/^schedule\.[a-z0-9_]+$/.test(this._scheduleEntity)) throw new Error("Home Assistant did not provide the schedule entity.");
+    if (!this._automationEntity) {
+      const existing = await this._hass.callApi("GET", this._path).catch((error) => {
+        if (error?.status !== 404) throw error;
+        return null;
+      });
+      const config = fanScheduleAutomation(this._entity, this._scheduleEntity, this._name);
+      if (existing && (existing.description !== FAN_SCHEDULE_MARKER ||
+          existing.actions?.[0]?.target?.entity_id !== this._entity ||
+          existing.conditions?.[0]?.entity_id !== this._scheduleEntity)) {
+        throw new Error("An automation already uses this ID. Check it in Home Assistant Settings.");
+      }
+      await this._hass.callApi("POST", this._path, config);
+      // The automation config API queues its reload and can respond before the entity exists.
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await this._load();
+        if (this._automationEntity) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!this._automationEntity) throw new Error("Home Assistant saved the automation but did not load it. Check Settings → Automations.");
+    }
+  }
+
+  async _save() {
+    const blocks = validateFanScheduleBlocks(this._blocks, fanScheduleLevels(this._hass, this._entity));
+    const latest = await this._findSchedule();
+    if (!latest || JSON.stringify(latest[this._day] || []) !== JSON.stringify(this._schedule[this._day] || [])) {
+      throw new Error("This day changed elsewhere. Reload the schedule before editing it again.");
+    }
+    const days = Object.fromEntries(FAN_SCHEDULE_DAYS.map((day) => [day, day === this._day ? blocks : latest[day] || []]));
+    this._schedule = await this._hass.callWS({
+      type: "schedule/update", schedule_id: this._id, name: latest.name,
+      ...(latest.icon ? { icon: latest.icon } : {}), ...days,
+    });
+    this._resetBlocks();
+  }
+
+  async _toggle() {
+    const state = this._hass.states[this._automationEntity]?.state;
+    if (state !== "on" && state !== "off") return;
+    const target = { entity_id: this._automationEntity };
+    await this._hass.callService("automation", state === "on" ? "turn_off" : "turn_on", target);
+    if (state === "off") await this._hass.callService("automation", "trigger", { ...target, skip_condition: false });
+  }
+
+  _status() {
+    const status = this.shadowRoot.querySelector("#status");
+    const toggle = this.shadowRoot.querySelector('[data-action="toggle"]');
+    if (!status || !this._hass || !this._automationEntity) return;
+    const automation = this._hass.states[this._automationEntity]?.state;
+    const schedule = this._hass.states[this._scheduleEntity];
+    const next = new Date(schedule?.attributes?.next_event || NaN);
+    if (toggle) {
+      toggle.disabled = this._busy || !["on", "off"].includes(automation);
+      toggle.textContent = automation === "off" ? "Resume schedule" : "Pause schedule";
+    }
+    if (automation !== "on") {
+      status.textContent = automation === "off" ? "Schedule paused" : "Schedule automation unavailable";
+    } else if (!schedule || !["on", "off"].includes(schedule.state)) {
+      status.textContent = "Schedule helper unavailable";
+    } else if (Number.isNaN(next.valueOf())) {
+      status.textContent = "No upcoming change. Add a time block to start scheduling.";
+    } else {
+      const timeZone = this._hass.config.time_zone;
+      const when = new Intl.DateTimeFormat(this._hass.locale?.language, {
+        timeZone, weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+      }).format(next);
+      const nextBlock = nextFanScheduleBlock(this._schedule, next, timeZone);
+      const nextWhen = nextBlock?.atNextEvent ? when :
+        nextBlock && `${fanScheduleWeekday(nextBlock.day, this._hass.locale?.language)} ${nextBlock.time}`;
+      status.textContent = nextBlock
+        ? `Next scheduled change: ${nextWhen} · Fan speed ${nextBlock.level}`
+        : `Block ends: ${when} · Fan speed stays as set`;
+    }
+  }
+
+  _render() {
+    const root = this.shadowRoot;
+    const levels = this._hass ? fanScheduleLevels(this._hass, this._entity) : [];
+    const disabled = this._busy ? "disabled" : "";
+    const edit = this._schedule && this._automationEntity && this._scheduleEntity;
+    const admin = this._hass?.user?.is_admin;
+    const locale = this._hass?.locale?.language;
+    const escape = escapeGraphic;
+    root.innerHTML = `<style>
+      ha-card { padding: 16px; }
+      h2 { font-size: 1.15rem; margin: 0 0 8px; }
+      p { margin: 8px 0; color: var(--secondary-text-color); }
+      #error { color: var(--error-color); }
+      fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+      label { display: grid; gap: 4px; min-width: 0; }
+      input, select, button { box-sizing: border-box; min-height: 36px; border: 1px solid var(--divider-color);
+        border-radius: 6px; padding: 4px 8px; font: inherit; color: var(--primary-text-color);
+        background: var(--card-background-color); }
+      input { width: 100%; }
+      button { cursor: pointer; }
+      button:disabled { opacity: .55; cursor: default; }
+      button[data-action="save"] { color: var(--text-primary-color); background: var(--primary-color); }
+      .block, .actions { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin-top: 12px; }
+      .block label { flex: 1 1 4.4rem; }
+      .block button { flex: 0 0 auto; }
+      select { width: 100%; }
+    </style><ha-card>
+      <h2>Weekly fan schedule</h2>
+      <p id="status" role="status">${this._busy ? "Working…" : ""}</p>
+      <p id="error" role="alert">${escape(this._error || "")}</p>
+      ${edit ? `${admin ? `<fieldset ${disabled}>
+        <label>Day <select data-field="day">${FAN_SCHEDULE_DAYS.map((day, i) => {
+          const label = fanScheduleWeekday(i, locale);
+          return `<option value="${day}" ${day === this._day ? "selected" : ""}>${escape(label)}</option>`;
+        }).join("")}</select></label>
+        ${this._blocks.map(({ from, to, data }, i) => `<div class="block">
+          <label>Start <input placeholder="HH:MM" maxlength="5" data-index="${i}" data-field="from" value="${escape(from)}"></label>
+          <label>End <input placeholder="HH:MM" maxlength="5" data-index="${i}" data-field="to" value="${escape(to)}"></label>
+          <label>Fan speed <select data-index="${i}" data-field="speed">
+            <option value="">Select</option>${levels.map((level) => `<option ${level === String(data[FAN_SCHEDULE_LEVEL]) ? "selected" : ""}>${level}</option>`).join("")}</select></label>
+          <button data-action="remove" data-index="${i}" aria-label="Remove block ${i + 1}">Remove</button>
+        </div>`).join("")}
+        <div class="actions"><button data-action="add">Add time block</button>
+          <button data-action="save" ${levels.length ? "" : "disabled"}>Save day</button>
+          <button data-action="toggle">Pause schedule</button>
+          <button data-action="refresh">Reload</button></div>
+        <p>Use 24:00 for midnight. Between blocks, the fan keeps its current speed.</p>
+      </fieldset>` : ""}` : `${admin ? `<button data-action="setup" ${disabled}>Set up weekly schedule</button>
+        ${this._error ? `<button data-action="refresh" ${disabled}>Reload</button>` : ""}` : "<p>Ask a Home Assistant administrator to set up scheduling.</p>"}`}
+    </ha-card>`;
+    this._status();
+  }
 }
 
 /** Section strategy: one section; `section: overview | history | all` (default all). */
@@ -2023,6 +2361,7 @@ class ValloxDashboardStrategy extends HTMLElement {
 // keep checking until Home Assistant's own registry is in place and has ours.
 const ELEMENTS = [
   ["vallox-graphic-card", ValloxGraphicCard],
+  ["vallox-fan-schedule-card", ValloxFanScheduleCard],
   ["vallox-dashboard-editor", ValloxDashboardEditor],
   ["ll-strategy-section-vallox-ventilation", ValloxSectionStrategy],
   ["ll-strategy-view-vallox-ventilation", ValloxViewStrategy],
