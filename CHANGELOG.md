@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.4.0
+
 - Discover the ValloxESP advanced-write switch and four writable settings. Show live, lock-gated editors in both overview styles, with read-only telemetry available while locked and for unsupported settings. The graphic fan display uses the reported maximum from the new number entity when available.
 
 ## 1.3.3
