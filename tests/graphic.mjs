@@ -251,7 +251,8 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const defrostLed = (svg) => ledOf(svg, "Defrost");
   const ctrlDefrost = render("controller", onlyDefrost);
   check(model(onlyDefrost).alarm === false && !defrostEx.includes('class="warning"')
-    && !/Defrost|Cell freeze|Frostschutz/.test(defrostEx)
+    && !/Defrost protection|Cell freeze|Frostschutz/.test(defrostEx)
+    && defrostEx.includes('data-defrost-label="supply"') && defrostEx.includes(">Defrost</text>")
     && model(onlyDefrost).config !== undefined
     && !alarmLed(ctrlDefrost).includes("lit") && !ctrlDefrost.includes('class="value warning"'),
     "defrost does not raise the alarm LED or the red warning mark and writes no text under the exchanger");
@@ -267,6 +268,52 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const noDefrost = clone(); delete noDefrost.states[roles.cell_freeze_alarm];
   check(!render("controller", noDefrost, { entities: { cell_freeze_alarm: null } }).includes("Defrost"),
     "no Defrost LED when the unit exposes no defrost sensor");
+  // ---- Defrost stops the supply fan (manual §2.12) ----
+  const preset500 = { exchanger: { layout: "outdoor_right", supply_fan: "before_cell", post_heater: false } };
+  const fanGroup = (svg, role) => svg.match(new RegExp('<g data-fan="' + role + '"[^]*?</g>\\s*(?:<g transform[^]*?</g>)?'))?.[0] || "";
+  const streamClasses = (svg, name) => [...svg.matchAll(new RegExp('data-(?:cell-)?stream="' + name + '"[^>]*class="([^"]*)"', "g"))].map((x) => x[1]);
+  const dOn = render("exchanger", onlyDefrost, preset500);
+  check(onlyDefrost.states[roles.motor_in].state === "on" && model(onlyDefrost, preset500).supplyPausedByDefrost
+    && fanGroup(dOn, "motor_in").includes('data-motor="motor_in" class="stopped"')
+    && fanGroup(dOn, "motor_in").includes('data-defrost-paused="supply"')
+    && fanGroup(dOn, "motor_out").includes('data-motor="motor_out" class="spin"'),
+    "defrost on: supply fan stopped although motor_in reads on; extract fan keeps spinning");
+  check(["outdoor", "supply"].every((n) => streamClasses(dOn, n).length && streamClasses(dOn, n).every((c) => c.includes("stopped")))
+    && ["extract", "exhaust"].every((n) => streamClasses(dOn, n).length && streamClasses(dOn, n).every((c) => !c.includes("stopped"))),
+    "defrost on: supply-side airflow paused, extract-side airflow keeps moving");
+  check(dOn.includes('data-defrost-label="supply"') && dOn.includes(">Defrost</text>"),
+    "defrost on: small Defrost label next to the supply fan");
+  const dOnDe = clone(); dOnDe.states[roles.cell_freeze_alarm].state = "on"; dOnDe.locale = { language: "de" };
+  check(render("exchanger", dOnDe, preset500).includes(">Abtauung</text>"), "German defrost label reads Abtauung");
+  const dOff = render("exchanger", hass, preset500);
+  check(!dOff.includes("data-defrost-label") && !dOff.includes('data-defrost-paused')
+    && fanGroup(dOff, "motor_in").includes('class="spin"'),
+    "defrost off: no label and the supply fan spins");
+  const optOut = { exchanger: { ...preset500.exchanger, defrost_stops_supply_fan: false } };
+  const dOpt = render("exchanger", onlyDefrost, optOut);
+  check(!model(onlyDefrost, optOut).supplyPausedByDefrost && !dOpt.includes("data-defrost-label")
+    && fanGroup(dOpt, "motor_in").includes('class="spin"'),
+    "exchanger.defrost_stops_supply_fan: false keeps the old behaviour from the motor sensors");
+  let strictThrew = false;
+  try { api.graphicExchangerOptions({ defrost_stops_supply_fan: "maybe" }, true); } catch { strictThrew = true; }
+  check(strictThrew && api.graphicExchangerOptions({ defrost_stops_supply_fan: "maybe" }).defrost_stops_supply_fan === true
+    && api.graphicExchangerOptions({ defrost_stops_supply_fan: "no" }).defrost_stops_supply_fan === false
+    && api.graphicExchangerOptions({ defrost_stops_supply_fan: "yes" }).defrost_stops_supply_fan === true
+    && api.resolveSetup({ model: "valloplus_500_se_r" }).exchanger.defrost_stops_supply_fan === true,
+    "defrost_stops_supply_fan defaults to true, rejects non-booleans in strict mode");
+  const bothOn = clone(); bothOn.states[roles.cell_freeze_alarm].state = "on"; bothOn.states[roles.front_heating].state = "on";
+  const ctrlBoth = render("controller", bothOn);
+  check(defrostLed(ctrlBoth).includes("lit info") && ledOf(ctrlBoth, "Pre-heating").includes("lit")
+    && !ledOf(ctrlBoth, "Pre-heating").includes("info") && render("exchanger", bothOn, preset500).includes('data-heater="front_heating" class="heater hot"'),
+    "defrost and pre-heating LEDs and the pre-heater symbol stay independent and unchanged");
+
+  const wz = api.wizardSet({ model: "valloplus_500_se_r" }, "defrost_stops_supply_fan", "no");
+  const wzBack = api.wizardSet(wz, "defrost_stops_supply_fan", "yes");
+  check(wz.exchanger?.defrost_stops_supply_fan === false && api.wizardView(wz, hass).values.defrost_stops_supply_fan === "no"
+    && wzBack.exchanger?.defrost_stops_supply_fan === undefined && api.wizardView(wzBack, hass).values.defrost_stops_supply_fan === "yes"
+    && api.wizardSchema(2, api.wizardView({}, hass), api.WIZARD_TEXT.en).some((f) => f.name === "defrost_stops_supply_fan"),
+    "wizard Heaters step offers defrost_stops_supply_fan and stores only the opt-out");
+
   const summer = render("exchanger", bypass);
   check(summer.includes('data-bypass-route="supply"') && !summer.includes('data-cell-stream="supply"') && summer.includes('data-cell-stream="extract"'), "summer routes supply around core while extract keeps recovering path");
   const bypassRoute = summer.match(/data-bypass-route="supply"[^>]*d="([^"]+)"/);
@@ -294,8 +341,9 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
   check(sha(crossing) === "9c313c9dd92d0d177c1a8b5c1218ca0fb0a543fd7de66dd2300b8bb0982668a5",
     "default winter exchanger SVG is byte-identical to 1.2.8");
-  check(sha(summer) === "7a85a6e51f1cde0b3431d9ae293a7ed2082b8c536396956a721e7d114478e406",
-    "open-bypass exchanger SVG carries no defrost text");
+  check(sha(summer) === "01d3a6b90359cf159be7b8478c1beea5bc5fc21be5fad56f09f2985c0d0ec3f2"
+    && summer.includes('data-defrost-label="supply"') && !summer.includes("Defrost protection"),
+    "open-bypass exchanger SVG with defrost on labels the stopped supply fan, without a Defrost protection footer");
   check(sha(render("controller")) === "a629bc18669c35bc4385d51613e3672147a695f431d2cb0b9dd6684d0efa673c",
     "default controller SVG includes Defrost LED and Boost · L8 · 45 min label");
   const faultSvg = (h, n = 0) => {
@@ -369,7 +417,7 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const noShowerSvg = render("controller", noShower, { exchanger: { post_heater: false } });
   check(!heatBtn(noShowerSvg) && !slotBtn(noShowerSvg), "without a shower script the Heating slot is hidden");
   const opts = api.graphicExchangerOptions;
-  check(JSON.stringify(opts()) === '{"layout":"standard","supply_fan":"after_cell","post_heater":true}'
+  check(JSON.stringify(opts()) === '{"layout":"standard","supply_fan":"after_cell","post_heater":true,"defrost_stops_supply_fan":true}'
     && JSON.stringify(opts({ layout: "bogus", supply_fan: 3, post_heater: "no" })) === JSON.stringify(opts())
     && opts({ layout: "outdoor_right", supply_fan: "before_cell", post_heater: false }).post_heater === false,
     "exchanger options default to the current drawing and ignore invalid values outside strict mode");

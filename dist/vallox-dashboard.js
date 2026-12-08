@@ -784,7 +784,11 @@ function graphicModel(hass, config = {}, readout = 0) {
   const boostRemaining = boost && number("boost_remaining") != null && number("boost_remaining") > 0
     ? Math.round(number("boost_remaining")) : null;
   const showerRemaining = timerRemainingMinutes(state("shower_timer"));
-  return { unit, e, t, g, config, setup, waterHeater: setup.heaters.post === "water" && setup.exchanger.post_heater, value, number, on, flag, anyFlag, formatted, max, modes, level, power, alarm, efficiency,
+  // Heat-exchanger defrost (manual §2.12) stops the supply fan. The motor_in sensor does not
+  // follow it on every firmware, so the defrost flag takes precedence for the supply side.
+  const defrost = on("cell_freeze_alarm");
+  const supplyPausedByDefrost = defrost && setup.exchanger.defrost_stops_supply_fan !== false;
+  return { unit, e, t, g, config, setup, defrost, supplyPausedByDefrost, waterHeater: setup.heaters.post === "water" && setup.exchanger.post_heater, value, number, on, flag, anyFlag, formatted, max, modes, level, power, alarm, efficiency,
     readouts, selected, preset, heatingSlot, boost, switchKind, boostMinutes, boostLevel, boostRemaining, showerRemaining, hass, animation,
     animate: animation === "on" || (animation === "auto" && !reduceMotion),
     heating: value("climate") === "heat",
@@ -794,7 +798,8 @@ function graphicModel(hass, config = {}, readout = 0) {
     canFan: usableClimate && level !== null && modes.length > 0,
     canHeat: usableClimate && ["heat", "fan_only"].includes(value("climate"))
       && ["heat", "fan_only"].every((v) => a.hvac_modes?.includes(v)),
-    running: (r) => power === true && (e[r] ? on(r) : (level > 0 || value("fan") === "on")),
+    running: (r) => !(r === "motor_in" && supplyPausedByDefrost)
+      && power === true && (e[r] ? on(r) : (level > 0 || value("fan") === "on")),
     duration: `${Math.max(0.35, 2.8 / Math.max(1, level || 1))}s`,
   };
 }
@@ -832,7 +837,8 @@ const GRAPHIC_CSS = `
   .flow { fill:none; stroke-width:3; stroke-dasharray:5 13; stroke-linecap:round; stroke-dashoffset:0;
     animation:flow var(--speed) linear infinite; }
   .cold { stroke:var(--cold); } .warm { stroke:var(--warm); }
-  .stopped { animation:none!important; opacity:.28; } .static-cue { animation:none!important; }
+  .stopped { animation:none!important; opacity:.28; }
+  .defrost-label { fill:var(--info-color,#2196f3); font-size:16px; font-weight:600; } .static-cue { animation:none!important; }
   .spin { transform-box:fill-box; transform-origin:center; animation:spin var(--speed) linear infinite; }
   .heater { stroke:var(--line); fill:none; stroke-width:4; } .hot { stroke:var(--active); }
   .cell { fill:var(--surface); stroke:var(--line); stroke-width:2; }
@@ -971,7 +977,7 @@ const EXCHANGER_SUPPLY_FANS = ["after_cell", "before_cell"];
 // Normalise the optional `exchanger:` block. Strict mode (the card) throws on a
 // bad value; the strategy keeps only valid values so a typo cannot break a dashboard.
 function graphicExchangerOptions(raw, strict = false) {
-  const out = { layout: "standard", supply_fan: "after_cell", post_heater: true };
+  const out = { layout: "standard", supply_fan: "after_cell", post_heater: true, defrost_stops_supply_fan: true };
   if (raw === undefined || raw === null) return out;
   if (typeof raw !== "object" || Array.isArray(raw)) {
     if (strict) throw new Error("exchanger: expected an object with layout, supply_fan and post_heater");
@@ -988,6 +994,12 @@ function graphicExchangerOptions(raw, strict = false) {
   if (raw.post_heater !== undefined) {
     if (typeof raw.post_heater === "boolean") out.post_heater = raw.post_heater;
     else if (strict) throw new Error("exchanger.post_heater: true | false");
+  }
+  if (raw.defrost_stops_supply_fan !== undefined) {
+    // The card editor's select stores "yes" / "no"; the wizard stores only the false opt-out.
+    const v = { yes: true, no: false }[raw.defrost_stops_supply_fan] ?? raw.defrost_stops_supply_fan;
+    if (typeof v === "boolean") out.defrost_stops_supply_fan = v;
+    else if (strict) throw new Error("exchanger.defrost_stops_supply_fan: true | false");
   }
   if (raw.post_heater_slot !== undefined) {
     const slot = graphicPostHeaterSlotOption(raw.post_heater_slot, strict);
@@ -1088,8 +1100,15 @@ function renderExchangerSvg(m) {
   };
   if (e.outdoor) content += alt ? filter("F7",520,240,"supply",true) : filter("F7",210,240,"supply");
   if (e.extract) content += filter("G3",alt ? 350 : 370,240,"extract");
-  const fan = (role, x, y, streamName) => !e[role] ? "" : '<g data-fan="' + role + '" data-on-stream="' + streamName + '" transform="translate(' + x + ' ' + y + ')"><circle class="body" r="32" fill="var(--surface)"/>'
-    + '<g data-motor="' + role + '" class="' + (m.running(role) ? (m.animate ? "spin" : "") : "stopped") + '"><path fill="var(--muted)" d="M0 0C-24-28 22-30 4-4C40-9 24 30 2 5C-10 40-38 6-5 0Z"/></g><circle r="4" fill="var(--surface)"/></g>';
+  const fan = (role, x, y, streamName) => {
+    const paused = role === "motor_in" && m.supplyPausedByDefrost;
+    if (!e[role] && !paused) return "";
+    const label = paused ? '<g data-defrost-label="supply">' + svgText(-40, 6, g.defrost, "defrost-label", "end") + '</g>' : "";
+    if (!e[role]) return '<g transform="translate(' + x + ' ' + y + ')">' + label + '</g>';
+    return '<g data-fan="' + role + '" data-on-stream="' + streamName + '"' + (paused ? ' data-defrost-paused="supply"' : '') + ' transform="translate(' + x + ' ' + y + ')"><circle class="body" r="32" fill="var(--surface)"/>'
+    + '<g data-motor="' + role + '" class="' + (m.running(role) ? (m.animate ? "spin" : "") : "stopped") + '"><path fill="var(--muted)" d="M0 0C-24-28 22-30 4-4C40-9 24 30 2 5C-10 40-38 6-5 0Z"/></g><circle r="4" fill="var(--surface)"/></g>'
+    + (label ? '<g transform="translate(' + x + ' ' + y + ')">' + label + '</g>' : "");
+  };
   content += (alt ? fan("motor_in",...(fanBefore ? [520,414] : [250,250]),"supply") + fan("motor_out",80,414,"extract")
     : fan("motor_in",480,390,"supply") + fan("motor_out",110,498,"extract"))
     + '<path class="cell-outline" d="' + cell + '"/>';
@@ -1449,9 +1468,11 @@ const WIZARD_TEXT = {
     yaml: "Configuration (YAML)", variant_new: "valloxesp 2.x (number entities)", variant_old: "valloxesp 1.x or fork",
     labels: { backend: "Integration", device_id: "Vallox device", name: "Unit name", model: "Model", model_name: "Model label (optional)",
       pre: "Electric pre-heater (frost protection before the heat exchanger)", post: "Post-heater", layout: "Outdoor air side", supply_fan: "Supply fan position",
-      style: "Dashboard style", animation: "Airflow animation" },
+      style: "Dashboard style", animation: "Airflow animation",
+      defrost_stops_supply_fan: "Defrost stops the supply fan" },
     helpers: { model_name: "Shown next to the unit name on the exchanger drawing.", supply_fan: "Only used when outdoor air enters on the right.",
-      post: "Not sure keeps the Post-heating button and LED when the integration reports one." },
+      post: "Not sure keeps the Post-heating button and LED when the integration reports one.",
+      defrost_stops_supply_fan: "Manual §2.12: heat-exchanger defrost stops the supply fan. The drawing then shows the supply fan and supply airflow paused, even if the supply-fan sensor still reads on." },
     options: {
       backend: { auto: "Automatic", vallox2mqtt: "vallox2mqtt (valloxesp ESP-01 / ESP32 over RS485, MQTT)", vallox: "Vallox (official Home Assistant integration, network units)",
         device: "Other integration (ESPHome, MQTT, Modbus ...) - pick the device", manual: "Manual - map every entity yourself" },
@@ -1461,6 +1482,7 @@ const WIZARD_TEXT = {
       supply_fan: { after_cell: "After the heat exchanger", before_cell: "Before the heat exchanger" },
       style: { graphic: "Graphic (wall controller and animated exchanger)", tiles: "Classic tiles" },
       animation: { auto: "Automatic (follows reduced motion)", on: "Always on", off: "Off" },
+      defrost_stops_supply_fan: { yes: "Yes (show the supply fan stopped)", no: "No (follow the fan sensors)" },
     },
     entity_labels: { outdoor: "Outdoor air temperature", supply: "Supply air temperature", extract: "Extract air temperature", exhaust: "Exhaust air temperature",
       climate: "Climate (fan level)", fan: "Fan", status: "Power status", boost_switch: "Boost / fireplace switch", front_heating: "Pre-heating",
@@ -1482,9 +1504,11 @@ const WIZARD_TEXT = {
     yaml: "Konfiguration (YAML)", variant_new: "valloxesp 2.x (Number-Entitäten)", variant_old: "valloxesp 1.x oder Fork",
     labels: { backend: "Integration", device_id: "Vallox-Gerät", name: "Gerätename", model: "Modell", model_name: "Modellbezeichnung (optional)",
       pre: "Elektrisches Vorheizregister (Frostschutz vor dem Wärmetauscher)", post: "Nachheizregister", layout: "Seite der Außenluft", supply_fan: "Position des Zuluftventilators",
-      style: "Dashboard-Stil", animation: "Luftstrom-Animation" },
+      style: "Dashboard-Stil", animation: "Luftstrom-Animation",
+      defrost_stops_supply_fan: "Abtauung hält den Zuluftventilator an" },
     helpers: { model_name: "Wird neben dem Gerätenamen in der Wärmetauscher-Zeichnung angezeigt.", supply_fan: "Nur relevant, wenn die Außenluft rechts eintritt.",
-      post: "Unsicher behält die Nachheizungs-Taste und -LED, wenn die Integration eine meldet." },
+      post: "Unsicher behält die Nachheizungs-Taste und -LED, wenn die Integration eine meldet.",
+      defrost_stops_supply_fan: "Anleitung §2.12: Die Entfrosterfunktion hält den Zuluftventilator an. Die Zeichnung zeigt dann Zuluftventilator und Zuluftstrom angehalten, auch wenn der Zuluftventilator-Sensor noch „ein“ meldet." },
     options: {
       backend: { auto: "Automatisch", vallox2mqtt: "vallox2mqtt (valloxesp ESP-01 / ESP32 über RS485, MQTT)", vallox: "Vallox (offizielle Home-Assistant-Integration, Netzwerkgeräte)",
         device: "Andere Integration (ESPHome, MQTT, Modbus ...) - Gerät wählen", manual: "Manuell - jede Entität selbst zuordnen" },
@@ -1494,6 +1518,7 @@ const WIZARD_TEXT = {
       supply_fan: { after_cell: "Nach dem Wärmetauscher", before_cell: "Vor dem Wärmetauscher" },
       style: { graphic: "Grafisch (Wandregler und animierter Tauscher)", tiles: "Klassische Kacheln" },
       animation: { auto: "Automatisch (folgt reduzierter Bewegung)", on: "Immer an", off: "Aus" },
+      defrost_stops_supply_fan: { yes: "Ja (Zuluftventilator angehalten zeigen)", no: "Nein (den Ventilator-Sensoren folgen)" },
     },
     entity_labels: { outdoor: "Außenlufttemperatur", supply: "Zulufttemperatur", extract: "Ablufttemperatur", exhaust: "Fortlufttemperatur",
       climate: "Klima (Lüfterstufe)", fan: "Lüfter", status: "Betriebsstatus", boost_switch: "Boost- / Kaminschalter", front_heating: "Vorheizung",
@@ -1567,11 +1592,13 @@ function wizardView(config, hass) {
       pre: setup.heaters.pre === null ? "auto" : setup.heaters.pre ? "yes" : "no",
       post: setup.heaters.post || "auto",
       layout: setup.exchanger.layout, supply_fan: setup.exchanger.supply_fan,
+      defrost_stops_supply_fan: setup.exchanger.defrost_stops_supply_fan === false ? "no" : "yes",
       style: config.style === "graphic" ? "graphic" : "tiles", animation: ["on", "off"].includes(config.animation) ? config.animation : "auto",
     },
     source: {
       pre: source(heat.pre !== undefined), post: source(heat.post !== undefined || typeof ex.post_heater === "boolean"),
       layout: source(ex.layout !== undefined), supply_fan: source(ex.supply_fan !== undefined),
+      defrost_stops_supply_fan: source(typeof ex.defrost_stops_supply_fan === "boolean"),
     },
   };
 }
@@ -1599,6 +1626,11 @@ function wizardSet(config, field, value) {
     c.heaters = isPlainObject(c.heaters) ? c.heaters : {};
     if (v === def) delete c.heaters[key]; else c.heaters[key] = v;
     if (field === "post" && isPlainObject(c.exchanger)) delete c.exchanger.post_heater;
+  } else if (field === "defrost_stops_supply_fan") {
+    c.exchanger = isPlainObject(c.exchanger) ? c.exchanger : {};
+    // Default is true (Vallox defrost stops the supply fan); store only the opt-out.
+    if (value === "no") c.exchanger.defrost_stops_supply_fan = false;
+    else delete c.exchanger.defrost_stops_supply_fan;
   } else if (field === "layout" || field === "supply_fan") {
     const def = { layout: "standard", supply_fan: "after_cell", ...(preset?.exchanger || {}) }[field];
     c.exchanger = isPlainObject(c.exchanger) ? c.exchanger : {};
@@ -1634,7 +1666,7 @@ function wizardSchema(step, view, W) {
       { name: "model", selector: { select: { mode: "dropdown", options: Object.entries(MODEL_PRESETS).map(([value, p]) => ({ value, label: p.label })) } } },
       ...(view.values.model === "generic" ? [{ name: "model_name", selector: { text: {} } }] : [])];
   }
-  if (step === 2) return [sel("pre", ["auto", "yes", "no"]), sel("post", POST_HEATERS)];
+  if (step === 2) return [sel("pre", ["auto", "yes", "no"]), sel("post", POST_HEATERS), sel("defrost_stops_supply_fan", ["yes", "no"])];
   if (step === 3) return WIZARD_ENTITY_ROLES.map(([role, domain]) => ({ name: role, selector: { entity: { domain } } }));
   return [sel("layout", EXCHANGER_LAYOUTS), ...(view.values.layout === "outdoor_right" ? [sel("supply_fan", EXCHANGER_SUPPLY_FANS)] : []),
     sel("style", ["graphic", "tiles"]), sel("animation", ["auto", "on", "off"])];
@@ -1763,6 +1795,7 @@ class ValloxDashboardEditor extends HTMLElement {
         [W.labels.pre, `${W.options.pre[view.values.pre]} (${W[view.source.pre]})`],
         [W.labels.post, `${W.options.post[view.values.post]} (${W[view.source.post]})`],
         [W.labels.layout, `${W.options.layout[view.values.layout]} (${W[view.source.layout]})`],
+        [W.labels.defrost_stops_supply_fan, `${W.options.defrost_stops_supply_fan[view.values.defrost_stops_supply_fan]} (${W[view.source.defrost_stops_supply_fan]})`],
       ];
       for (const [k, v] of rows) { const tr = table.insertRow(); tr.insertCell().textContent = k; tr.insertCell().textContent = v; }
       item([text(W.resolved, "b"), table]);
@@ -1784,11 +1817,12 @@ function valloxCardForm(hass) {
       { name: "name", selector: { text: {} } },
       { name: "model", selector: { select: { mode: "dropdown", options: Object.entries(MODEL_PRESETS).map(([value, p]) => ({ value, label: p.label })) } } },
       { type: "expandable", name: "heaters", title: W.steps[2], schema: [sel("post", POST_HEATERS)] },
-      { type: "expandable", name: "exchanger", title: W.labels.layout, schema: [sel("layout", EXCHANGER_LAYOUTS), sel("supply_fan", EXCHANGER_SUPPLY_FANS)] },
+      { type: "expandable", name: "exchanger", title: W.labels.layout, schema: [sel("layout", EXCHANGER_LAYOUTS), sel("supply_fan", EXCHANGER_SUPPLY_FANS), sel("defrost_stops_supply_fan", ["yes", "no"])] },
       sel("animation", ["auto", "on", "off"]),
     ],
     computeLabel: (s) => ({ view: "View", name: W.labels.name, model: W.labels.model, post: W.labels.post, layout: W.labels.layout,
-      supply_fan: W.labels.supply_fan, animation: W.labels.animation })[s.name],
+      supply_fan: W.labels.supply_fan, animation: W.labels.animation,
+      defrost_stops_supply_fan: W.labels.defrost_stops_supply_fan })[s.name],
   };
 }
 
