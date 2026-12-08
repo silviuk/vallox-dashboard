@@ -133,10 +133,13 @@ export async function testSetup({ api, defined, check, window }) {
   const add = (id, platform, state, attributes = {}) => { esp.states[id] = { entity_id: id, state, attributes }; esp.entities[id] = { entity_id: id, platform, device_id: "esp1" }; };
   add("sensor.vallox_outside_air_temperature", "esphome", "1", { device_class: "temperature" }); add("sensor.vallox_supply_air_temperature", "esphome", "19");
   add("sensor.vallox_extract_air_temperature", "esphome", "21"); add("sensor.vallox_exhaust_air_temperature", "esphome", "5"); add("fan.vallox_fan", "esphome", "on");
+  add("switch.vallox_power", "esphome", "off");
+  add("switch.vallox_boost", "esphome", "off");
   check(api.detectBackends(esp)[0].id === "device" && api.findUnits(esp).length === 0 && api.findUnits(esp, "device").length === 0, "other integrations are detected by device manufacturer or name but never guessed without a choice");
   const e1 = api.findUnits(esp, "device", "esp1")[0].e;
   check(e1.outdoor === "sensor.vallox_outside_air_temperature" && e1.supply === "sensor.vallox_supply_air_temperature" && e1.extract === "sensor.vallox_extract_air_temperature"
     && e1.exhaust === "sensor.vallox_exhaust_air_temperature" && e1.fan === "fan.vallox_fan", "device backend maps common names");
+  check(e1.boost_switch === "switch.vallox_boost", "generic discovery does not mistake an unrelated switch for Boost");
   check(api.graphicModel(esp, { backend: "device", device_id: "esp1", entities: { supply: "sensor.vallox_extract_air_temperature" } }).e.supply === "sensor.vallox_extract_air_temperature",
     "manual override beats detection on the device backend");
 
@@ -192,6 +195,10 @@ export async function testSetup({ api, defined, check, window }) {
     const schema = api.wizardSchema(step, view, W.en), labels = step === 3 ? W.en.entity_labels : W.en.labels;
     check(schema.length > 0 && schema.every((s) => s.name && s.selector && labels[s.name]), "wizard step " + (step + 1) + " schema: every field has a selector and a label");
   }
+  const entityFields = api.wizardSchema(3, api.wizardView({}, mqtt), W.en);
+  check(entityFields.some((f) => f.name === "advanced_write_lock" && f.selector.entity.domain.includes("switch"))
+    && entityFields.filter((f) => f.name.endsWith("_setting")).length === 4,
+    "wizard can map the write lock and all four advanced number entities");
   check(api.wizardSchema(4, api.wizardView({}, mqtt), W.en).every((s) => s.name !== "supply_fan") && api.wizardSchema(4, api.wizardView({ model: "valloplus_500_se_r" }, mqtt), W.en).some((s) => s.name === "supply_fan")
     && api.wizardSchema(0, api.wizardView({ backend: "device" }, mqtt), W.en).some((s) => s.name === "device_id") && api.wizardSchema(1, api.wizardView({ model: "valloplus_500_se_r" }, mqtt), W.en).every((s) => s.name !== "model_name"),
     "conditional fields: supply fan only for outdoor-right, device only for the device backend, model label only for generic");

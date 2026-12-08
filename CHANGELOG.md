@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep routine controls and status tiles when their corresponding graphic is hidden. Fall back to the Tiles overview when both graphics are hidden.
+- Recheck the unit and current Boost state after confirmation. An active Shower button with an unavailable cancel script is disabled, and identical Shower presets are shown once.
+- Allow the setup wizard to map advanced write entities manually. Keep manually mapped number controls behind the write lock.
+
 ## 1.4.0
 
 - Discover the ValloxESP advanced-write switch and four writable settings. Show live, lock-gated editors in both overview styles, with read-only telemetry available while locked and for unsupported settings. The graphic fan display uses the reported maximum from the new number entity when available.

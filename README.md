@@ -92,7 +92,7 @@ Starting with [Vallox Dashboard 1.4.0](https://github.com/silviuk/vallox-dashboa
 
 Tap the switch twice within ten seconds. Editors appear for available number entities while the firmware reports the five-minute window open. Tap the switch again to relock. A read-only sensor stays visible whenever its editor is unavailable.
 
-Enable the relevant number entities in Home Assistant and reload the dashboard. Preheat and defrost also require their respective per-unit firmware opt-ins. For manual mapping, use `advanced_write_lock` for the switch and `maximum_fan_speed_setting`, `preheat_setpoint_setting`, `defrost_setpoint_setting`, and `defrost_hysteresis_setting` for the numbers. The corresponding roles without `_setting` are the read-only sensors.
+Enable the relevant number entities in Home Assistant and reload the dashboard. Preheat and defrost also require their respective per-unit firmware opt-ins. To override discovery, use the wizard’s **Entities** step or map `advanced_write_lock` for the switch and `maximum_fan_speed_setting`, `preheat_setpoint_setting`, `defrost_setpoint_setting`, and `defrost_hysteresis_setting` for the numbers. The corresponding roles without `_setting` are the read-only sensors.
 
 Still images of the same sample: [light](images/graphic-light.png) · [dark](images/graphic-dark.png) · phone [light](images/graphic-mobile-light.png) · [dark](images/graphic-mobile-dark.png) · [German](images/graphic-mobile-de.png).
 

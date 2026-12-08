@@ -75,6 +75,14 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
     const exchanger = (alone.cards || alone.sections[0].cards).find((c) => c.view === "exchanger");
     check(exchanger.show_status === true && render("exchanger", hass, exchanger).includes('aria-label="Fan speed"'),
       builder.name + ": exchanger alone shows fan status");
+    const aloneCards = alone.cards || alone.sections[0].cards;
+    check(aloneCards.some((c) => c.entity === roles.climate) && aloneCards.some((c) => c.entity === roles.boost_switch),
+      builder.name + ": hiding the controller preserves climate and boost controls");
+    const noExchanger = builder(hass, { style: "graphic", show: { exchanger: false } });
+    check((noExchanger.cards || noExchanger.sections[0].cards).some((c) => c.entity === roles.motor_in),
+      builder.name + ": hiding the exchanger preserves fan status tiles");
+    check(JSON.stringify(builder(hass, { style: "graphic", show: { controller: false, exchanger: false } }))
+      === JSON.stringify(builder(hass, { style: "tiles" })), builder.name + ": hiding both graphics restores the Tiles layout");
     check(!cards.some((c) => c.entity === roles.climate || c.entity === roles.outdoor || c.entity === roles.motor_in),
       builder.name + ": duplicate tiles removed");
     check(cards.some((c) => c.entity === roles.fault_code) && cards.some((c) => c.entity === roles.bypass_setpoint)
@@ -167,6 +175,23 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   const fireStart = api.boostConfirmCopy(model(fireplaceBoost), { starting: true });
   check(fireStart.title === "Start Fireplace?" && fireStart.text.includes("15 minutes") && !fireStart.text.includes("level 8"),
     "fireplace start confirmation does not claim a boost fan level");
+  const dialogs = [];
+  context.document = {
+    body: { append: (dialog) => dialogs.push(dialog) },
+    createElement() {
+      return {
+        handlers: {}, setAttribute() {}, append() {}, focus() {}, remove() { this.removed = true; },
+        addEventListener(name, fn) { this.handlers[name] = fn; },
+        removeEventListener(name) { delete this.handlers[name]; },
+      };
+    },
+  };
+  const firstDialog = api.showFallbackConfirmDialog({}, startCopy);
+  const secondDialog = api.showFallbackConfirmDialog({}, startCopy);
+  check(await firstDialog === false && dialogs[0].removed, "replacing a fallback dialog resolves the earlier confirmation");
+  dialogs[1].handlers.cancel({ preventDefault() {} });
+  check(await secondDialog === false && dialogs[1].removed, "fallback dialog cancel settles the active confirmation");
+  delete context.document;
   const crossing = render("exchanger");
   const paths = [...crossing.matchAll(/data-cell-stream="([^"]+)"[^>]*d="([^"]+)"/g)];
   check(paths.length === 2 && crossing.includes('d="M350 330L250 498"') && crossing.includes('d="M250 330L350 498"'), "two streams cross opposite faces of the tall cell");
@@ -638,6 +663,17 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
     && lastDialog.text.includes("level 8") && lastDialog.text.includes("45 minutes")
     && lastDialog.confirmText === "Start" && lastDialog.dismissText === "Cancel",
     "cancelling Start Boost shows the start dialog and does not turn the switch on");
+  let resolveBoost;
+  context.window.cardHelpers.showConfirmationDialog = () => new Promise((resolve) => { resolveBoost = resolve; });
+  const pendingBoost = card._action("boost");
+  live.states[roles.boost_switch].state = "on";
+  card.hass = live;
+  resolveBoost(true);
+  await pendingBoost;
+  check(calls.length === 0, "boost state changing during confirmation prevents a second start");
+  live.states[roles.boost_switch].state = "off";
+  card.hass = live;
+  context.window.cardHelpers.showConfirmationDialog = async (_el, params) => { lastDialog = params; return confirmAnswer; };
   confirmAnswer = true; await card._action("boost");
   check(JSON.stringify(calls.pop()) === JSON.stringify(["switch", "turn_on", { entity_id: roles.boost_switch }])
     && lastDialog?.title === "Start Boost?", "idle boost turns the switch on after confirmation and remembers the fan level");
@@ -687,6 +723,11 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   check(JSON.stringify(calls.pop()) === JSON.stringify(["script", roles.shower_cancel.split(".")[1], {}])
     && html.includes("L6 · 12 min"),
     "pressing an active Shower button cancels via the package cancel script and shows remaining time");
+  live.states[roles.shower_cancel].state = "unavailable";
+  card.hass = live; await card._action("shower_slot"); await card._action("shower");
+  check(calls.length === 0 && /aria-disabled="true"[^>]*data-action="shower_slot"/.test(html),
+    "an active shower with no available cancel script cannot restart from either shortcut");
+  live.states[roles.shower_cancel].state = "off";
   live.states[roles.shower_active].state = "off";
   live.states[roles.shower_timer].state = "idle";
   delete live.states[roles.shower_timer].attributes.remaining;
@@ -713,6 +754,9 @@ export async function testGraphic({ api, defined, hass, roles, check, context, v
   card.setConfig({ view: "controller", shower_boost_presets: [{ level: 7, minutes: 20 }] });
   await card._action("shower");
   check(calls.pop()?.[2].minutes === 20, "direct card honors first custom shower preset");
+  card.setConfig({ view: "controller", exchanger: { post_heater: false }, shower_boost_presets: [{ level: 6, minutes: 30 }] });
+  check(html.includes('data-action="shower_slot"') && !html.includes('data-action="shower"'),
+    "identical shower shortcuts render a single button");
   live.callService = async () => { throw new Error("offline"); };
   await card._action("shower");
   check(html.includes("Action failed"), "service rejection is caught and shown");

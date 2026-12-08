@@ -84,15 +84,18 @@ for (const [name, overview] of [["section", section], ["view", api.buildView(has
     `1.2 ${name}: one alarm banner before controls; real alarm tiles under Alarms; defrost under Protection`);
 }
 check(JSON.stringify(api.buildSection(hass, null)) === JSON.stringify(section), "null strategy config keeps default behavior");
+check(api.buildSection(hass, { section: "__proto__" }).cards[0].content.includes(labels.en.unknown_section)
+  && api.buildView(hass, { sections: ["__proto__", "overview", "overview"] }).sections.length === 1,
+  "invalid section keys do not access inherited builders, and repeated sections are added once");
 check(!JSON.stringify(section).includes("defrost_hysteresis_raw"), "raw diagnostic hysteresis excluded");
 const buttons = section.cards.filter((c) => c.tap_action && c.tap_action.perform_action === roles.shower_boost);
 check(buttons.length === 4 && buttons.every((c) => c.type === "button" && c.entity === roles.shower_boost
   && c.tap_action.action === "perform-action") && JSON.stringify(buttons.map((c) => c.tap_action.data))
   === JSON.stringify([{ level: 6, minutes: 15 }, { level: 7, minutes: 15 }, { level: 6, minutes: 30 }, { level: 7, minutes: 30 }]),
   "four default shower buttons call the script with level/minutes only on tap");
-const custom = api.buildSection(hass, { shower_boost_presets: [{ minutes: 20, level: 5 }, { minutes: -1, level: 9 }] });
+const custom = api.buildSection(hass, { shower_boost_presets: [{ minutes: 20, level: 5 }, { minutes: 20, level: 5 }, { minutes: -1, level: 9 }] });
 check(custom.cards.filter((c) => c.tap_action?.perform_action === roles.shower_boost).length === 1
-  && custom.cards.some((c) => c.tap_action?.data?.minutes === 20), "custom presets supported; invalid presets omitted");
+  && custom.cards.some((c) => c.tap_action?.data?.minutes === 20), "custom presets supported; duplicate and invalid presets omitted");
 const banner = section.cards.find((c) => c.content?.includes(labels.en.alarm_alert));
 check(banner?.visibility[0].condition === "or" && banner.visibility[0].conditions.length === 3
   && banner.visibility[0].conditions.some((c) => c.condition === "numeric_state" && c.entity === roles.fault_code && c.above === 0)
@@ -235,6 +238,11 @@ check(advancedWithoutSensor.cards.some((c) => c.entity === settings.maximum_fan_
 check(!references(api.buildSection(advanced, {heaters: {pre: false}})).has(settings.preheat_setpoint),
   "disabled preheater hides the writable preheat role");
 check(api.graphicModel(advanced).max === 6, "graphic fan limit uses the writable entity's reported setting");
+const manualMax = addMqttEntity("number.custom_ventilation_limit", "5", "Custom ventilation limit");
+const manualCards = api.buildSection(advanced, { entities: { maximum_fan_speed: manualMax } }).cards;
+check(manualCards.some((c) => c.entity === manualMax && c.features?.length && c.visibility[0].entity === lock)
+  && !manualCards.some((c) => c.entity === settings.maximum_fan_speed && c.features?.length),
+  "manual number override takes precedence and remains behind the write lock");
 check(JSON.stringify(Object.keys(labels.en).sort()) === JSON.stringify(Object.keys(labels.de).sort())
   && Object.values(labels.de).every((s) => typeof s === "string" && s.length), "every EN label has a nonempty DE label");
 check(!/alarm|fault|error|fehler|alarm/i.test(labels.en.cell_freeze_alarm)
