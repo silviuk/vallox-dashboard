@@ -86,6 +86,12 @@ All options are optional and apply to every strategy type.
 
 `show` keys: `alarms`, `boost_remaining`, `unit_setpoints`, `temperature_flow`, `shower_boost`, `auto_humidity`; for graphic also `controller` and `exchanger`. `temperature_flow` defaults on only when a 1.2 extra also exists, so older units keep their 1.0 layout; set `true` to opt in.
 
+### Advanced ValloxESP writes
+
+With the [advanced-writes firmware and integration](https://github.com/silviuk/valloxesp/tree/feature/advanced-register-writes), **Unit setpoints** in both overview styles includes the **Enable advanced writes** switch. Tap it twice within ten seconds. Editors appear for available number entities while the firmware reports the five-minute window open. Tap the switch again to relock. A read-only sensor stays visible whenever its editor is unavailable.
+
+Enable the relevant number entities in Home Assistant and reload the dashboard. Preheat and defrost also require their respective per-unit firmware opt-ins. For manual mapping, use `advanced_write_lock` for the switch and `maximum_fan_speed_setting`, `preheat_setpoint_setting`, `defrost_setpoint_setting`, and `defrost_hysteresis_setting` for the numbers. The corresponding roles without `_setting` are the read-only sensors.
+
 Still images of the same sample: [light](images/graphic-light.png) · [dark](images/graphic-dark.png) · phone [light](images/graphic-mobile-light.png) · [dark](images/graphic-mobile-dark.png) · [German](images/graphic-mobile-de.png).
 
 ## Graphic controls

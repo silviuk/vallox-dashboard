@@ -38,6 +38,8 @@ const TEXT = {
     boost_remaining: "Built-in boost time left", unit_setpoints: "Unit setpoints (read-only)",
     bypass_setpoint: "Bypass setpoint", preheat_setpoint: "Preheat setpoint", defrost_setpoint: "Defrost setpoint",
     defrost_hysteresis: "Defrost hysteresis", post_heating_target: "Post-heating target", maximum_fan_speed: "Maximum fan level",
+    editable_unit_setpoints: "Unit setpoints", advanced_write_lock: "Enable advanced writes",
+    advanced_write_hint: "Tap the switch twice within 10 seconds to unlock edits for five minutes.",
     temperature_flow: "Temperature flow", shower_boost: "Shower boost", shower_timer: "Shower boost time left",
     shower_cancel: "Cancel shower boost", level: "Level", minutes: "min",
     auto_humidity: "Auto humidity boost", auto_humidity_enabled: "Enable humidity boost",
@@ -74,6 +76,8 @@ const TEXT = {
     boost_remaining: "Geräte-Boost Restzeit", unit_setpoints: "Geräte-Sollwerte (nur Anzeige)",
     bypass_setpoint: "Bypass-Sollwert", preheat_setpoint: "Vorheiz-Sollwert", defrost_setpoint: "Abtau-Sollwert",
     defrost_hysteresis: "Abtau-Hysterese", post_heating_target: "Nachheiz-Sollwert", maximum_fan_speed: "Maximale Lüfterstufe",
+    editable_unit_setpoints: "Geräte-Sollwerte", advanced_write_lock: "Erweiterte Änderungen erlauben",
+    advanced_write_hint: "Schalter innerhalb von 10 Sekunden zweimal antippen, um Änderungen fünf Minuten lang zu erlauben.",
     temperature_flow: "Temperaturfluss", shower_boost: "Dusch-Boost", shower_timer: "Dusch-Boost Restzeit",
     shower_cancel: "Dusch-Boost abbrechen", level: "Stufe", minutes: "Min.",
     auto_humidity: "Automatischer Feuchte-Boost", auto_humidity_enabled: "Feuchte-Boost aktivieren",
@@ -115,12 +119,17 @@ const MQTT_PATTERNS = [
   // kotope valloxesp 2.0.0 turns the bypass setpoint into a writable number and adds the fan balance numbers.
   ["number", /bypass_setpoint$/, "bypass_setpoint"], ["number", /motor_in_percent$/, "motor_in_percent"],
   ["number", /motor_out_percent$/, "motor_out_percent"],
+  ["number", /(maximum|max)_fan_(speed|level)$/, "maximum_fan_speed_setting"],
+  ["number", /preheat_setpoint$/, "preheat_setpoint_setting"],
+  ["number", /defrost_setpoint$/, "defrost_setpoint_setting"],
+  ["number", /defrost_hysteresis(_raw)?$/, "defrost_hysteresis_setting"],
   ["binary_sensor", /filter_warning$/, "filter_warning"], ["binary_sensor", /error_relay$/, "error_relay"],
   ["binary_sensor", /cell_freeze_alarm$/, "cell_freeze_alarm"],
   ["binary_sensor", /service_needed/, "service_needed"], ["binary_sensor", /motor_in$/, "motor_in"],
   ["binary_sensor", /motor_out$/, "motor_out"], ["binary_sensor", /summer_mode/, "summer_mode"],
   ["binary_sensor", /front_heating/, "front_heating"], ["binary_sensor", /post_heating/, "post_heating"],
-  ["binary_sensor", /.*/, "status"], ["climate", /.*/, "climate"], ["switch", /.*/, "boost_switch"],
+  ["binary_sensor", /.*/, "status"], ["climate", /.*/, "climate"],
+  ["switch", /(^|_)(enable_)?advanced_writes$/, "advanced_write_lock"], ["switch", /.*/, "boost_switch"],
 ];
 
 // Best-effort names for the "device" backend (ESPHome, MQTT discovery, Modbus, ...): used only
@@ -147,6 +156,7 @@ const PACKAGE_ENTITIES = {
 const ALARM_ROLES = ["filter_warning", "error_relay", "fault_code"];
 const SETPOINT_ROLES = ["bypass_setpoint", "preheat_setpoint", "defrost_setpoint", "defrost_hysteresis", "post_heating_target", "maximum_fan_speed",
   "motor_in_percent", "motor_out_percent"];
+const ADVANCED_SETPOINT_ROLES = ["maximum_fan_speed", "preheat_setpoint", "defrost_setpoint", "defrost_hysteresis"];
 const SHOWER_PRESETS = [{ minutes: 15, level: 6 }, { minutes: 15, level: 7 }, { minutes: 30, level: 6 }, { minutes: 30, level: 7 }];
 // Built-in fireplace/boost (manual §2.16): boost raises the fan to the configured
 // maximum for 45 minutes; fireplace stops the extract fan for 15 minutes.
@@ -425,7 +435,11 @@ function validateSetup(config) {
 function pruneHardware(e, setup) {
   const out = { ...e };
   if (setup.heaters.post === "none") { delete out.post_heating; delete out.post_heating_target; }
-  if (setup.heaters.pre === false) { delete out.front_heating; delete out.preheat_setpoint; }
+  if (setup.heaters.pre === false) {
+    delete out.front_heating;
+    delete out.preheat_setpoint;
+    delete out.preheat_setpoint_setting;
+  }
   return out;
 }
 
@@ -525,6 +539,59 @@ function section(cards) {
 function group(title, icon, cards) {
   const list = cards.filter(Boolean);
   return list.length ? [heading(title, icon, [], "subtitle"), ...list] : [];
+}
+
+function unitSetpointCards(hass, e, t) {
+  const lock = e.advanced_write_lock;
+  const isSwitch = lock?.startsWith("switch.") && exists(hass, lock);
+  const cards = [];
+  if (isSwitch) {
+    cards.push(tile(hass, lock, t.advanced_write_lock, {
+      ...FULL, icon: "mdi:lock-open-check-outline",
+      tap_action: { action: "toggle" }, icon_tap_action: { action: "toggle" },
+    }));
+    cards.push({
+      type: "markdown", text_only: true, ...FULL, content: t.advanced_write_hint,
+      visibility: [{ condition: "state", entity: lock, state: "off" }],
+    });
+  }
+  for (const role of SETPOINT_ROLES) {
+    const setting = ADVANCED_SETPOINT_ROLES.includes(role) ? e[`${role}_setting`] : null;
+    const options = { icon: "mdi:tune", tap_action: { action: "more-info" } };
+    if (!setting?.startsWith("number.") || !exists(hass, setting)) {
+      cards.push(tile(hass, e[role], t[role], options));
+      continue;
+    }
+
+    const inactive = ["unknown", "unavailable"];
+    const editable = isSwitch ? [
+      ...isOn(lock), { condition: "state", entity: setting, state_not: inactive },
+    ] : null;
+    const sensor = exists(hass, e[role]) ? e[role] : null;
+    const readout = sensor || setting;
+    const readOnly = sensor ? options : {
+      ...options, tap_action: { action: "none" }, icon_tap_action: { action: "none" },
+      hold_action: { action: "none" }, double_tap_action: { action: "none" },
+    };
+    if (editable) {
+      cards.push(tile(hass, setting, t[role], {
+        ...options, features: [{ type: "numeric-input", style: "buttons" }], visibility: editable,
+      }));
+      readOnly.visibility = [{
+        condition: "or", conditions: [
+          { condition: "state", entity: lock, state_not: "on" },
+          { condition: "state", entity: setting, state: inactive },
+        ],
+      }];
+    }
+    if (!sensor) {
+      readOnly.visibility = [
+        ...(readOnly.visibility || []), { condition: "state", entity: setting, state_not: inactive },
+      ];
+    }
+    cards.push(tile(hass, readout, t[role], readOnly));
+  }
+  return group(isSwitch ? t.editable_unit_setpoints : t.unit_setpoints, "mdi:thermometer-lines", cards);
 }
 
 function efficiencyCard(hass, e, t) {
@@ -742,7 +809,7 @@ function graphicModel(hass, config = {}, readout = 0) {
   const t = texts(hass);
   const lang = t === TEXT.de ? "de" : "en";
   const g = GRAPHIC_TEXT[lang];
-  let max = Math.max(1, Math.min(8, Math.floor(number("maximum_fan_speed") ?? 8)));
+  let max = Math.max(1, Math.min(8, Math.floor(number("maximum_fan_speed_setting") ?? number("maximum_fan_speed") ?? 8)));
   const modes = (Array.isArray(a.fan_modes) ? a.fan_modes : []).filter((v) =>
     typeof v === "string" && /^[1-8]$/.test(v) && Number(v) <= max).sort((x, y) => Number(x) - Number(y));
   if (modes.length) max = Number(modes[modes.length - 1]);
@@ -1363,8 +1430,7 @@ const BUILDERS = {
         tile(hass, e.target_away, t.target_away, { ...THIRD, features: [{ type: "numeric-input", style: "buttons" }] }),
         tile(hass, e.target_boost, t.target_boost, { ...THIRD, features: [{ type: "numeric-input", style: "buttons" }] }),
       ]),
-      ...(show.unit_setpoints !== false ? group(t.unit_setpoints, "mdi:thermometer-lines",
-        SETPOINT_ROLES.map((r) => tile(hass, e[r], t[r], { icon: "mdi:tune", tap_action: { action: "more-info" } }))) : []),
+      ...(show.unit_setpoints !== false ? unitSetpointCards(hass, e, t) : []),
       ...group(t.status, "mdi:list-status", [
         tile(hass, e.motor_in, t.motor_in, { icon: "mdi:fan-chevron-down", color: "blue" }),
         tile(hass, e.motor_out, t.motor_out, { icon: "mdi:fan-chevron-up", color: "blue" }),

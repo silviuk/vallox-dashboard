@@ -180,6 +180,61 @@ check(api.buildSection(measured, { entities: { efficiency: "sensor.recovery" } }
   .some((c) => c.content?.includes(labels.en.temperature_flow) && c.content.includes("states('sensor.recovery')")), "flow prefers a mapped efficiency sensor");
 const core = JSON.parse(fs.readFileSync(path.join(dir, "fixture_core.json"), "utf8"));
 check(api.buildSection(core, {}).cards.filter((c) => c.features?.some((f) => f.type === "numeric-input")).length === 3, "core supply target controls preserved");
+const advanced = structuredClone(hass);
+const addMqttEntity = (entityId, state, friendlyName) => {
+  advanced.entities[entityId] = {
+    entity_id: entityId, platform: "vallox2mqtt", device_id: api.findUnits(hass)[0].deviceId,
+  };
+  advanced.states[entityId] = { state, attributes: { friendly_name: friendlyName } };
+  return entityId;
+};
+const lock = addMqttEntity("switch.ventilation_maintenance", "off", "Ventilation Enable advanced writes");
+const settings = {
+  maximum_fan_speed: addMqttEntity("number.ventilation_max_fan_speed", "6", "Ventilation Max Fan Speed"),
+  preheat_setpoint: addMqttEntity("number.ventilation_preheat_setpoint", "6", "Ventilation Preheat Setpoint"),
+  defrost_setpoint: addMqttEntity("number.ventilation_defrost_setpoint", "4", "Ventilation Defrost Setpoint"),
+  defrost_hysteresis: addMqttEntity("number.ventilation_defrost_hysteresis", "unavailable", "Ventilation Defrost Hysteresis"),
+};
+advanced.entities = Object.fromEntries(Object.entries(advanced.entities).reverse());
+const advancedRoles = api.findUnits(advanced)[0].e;
+check(advancedRoles.advanced_write_lock === lock && advancedRoles.boost_switch === roles.boost_switch
+  && Object.keys(settings).every((role) => advancedRoles[role] === roles[role]
+    && advancedRoles[`${role}_setting`] === settings[role]), "advanced discovery separates boost, lock, sensor and number roles");
+function conditionMatches(condition, states) {
+  if (condition.condition === "or") return condition.conditions.some((item) => conditionMatches(item, states));
+  const state = states[condition.entity]?.state;
+  return condition.state_not !== undefined
+    ? ![condition.state_not].flat().includes(state)
+    : [condition.state].flat().includes(state);
+}
+for (const style of ["tiles", "graphic"]) {
+  advanced.states[lock].state = "off";
+  advanced.states[settings.defrost_hysteresis].state = "unavailable";
+  const cards = api.buildSection(advanced, { style }).cards;
+  const visible = (card) => card.visibility?.every((c) => conditionMatches(c, advanced.states)) ?? true;
+  const controls = cards.filter((c) => Object.values(settings).includes(c.entity) && c.features?.length);
+  const lockCard = cards.find((c) => c.entity === lock);
+  check(lockCard?.tap_action?.action === "toggle" && lockCard.icon_tap_action?.action === "toggle"
+    && controls.length === 4 && !controls.some(visible)
+    && Object.keys(settings).every((role) => cards.some((c) => c.entity === roles[role] && visible(c))),
+  `${style}: locked settings have readouts and the lock tile supports two taps`);
+  advanced.states[lock].state = "on";
+  check(controls.filter(visible).length === 3 && cards.some((c) => c.entity === roles.defrost_hysteresis && visible(c))
+    && !cards.some((c) => c.entity === roles.preheat_setpoint && visible(c)),
+  `${style}: unlocked controls replace available readouts and unavailable controls keep telemetry`);
+  advanced.states[settings.defrost_hysteresis].state = "3";
+  check(controls.every(visible), `${style}: editors react to live availability`);
+  const suppressed = references(api.buildSection(advanced, { style, show: { unit_setpoints: false } }));
+  check(!suppressed.has(lock) && !Object.values(settings).some((id) => suppressed.has(id)),
+    `${style}: show.unit_setpoints hides advanced controls`);
+}
+const advancedWithoutSensor = api.buildSection(advanced, { entities: { maximum_fan_speed: null, advanced_write_lock: null } });
+check(advancedWithoutSensor.cards.some((c) => c.entity === settings.maximum_fan_speed && !c.features
+  && c.tap_action?.action === "none" && c.icon_tap_action?.action === "none"),
+"number-only setup without a lock shows a non-interactive readout");
+check(!references(api.buildSection(advanced, {heaters: {pre: false}})).has(settings.preheat_setpoint),
+  "disabled preheater hides the writable preheat role");
+check(api.graphicModel(advanced).max === 6, "graphic fan limit uses the writable entity's reported setting");
 check(JSON.stringify(Object.keys(labels.en).sort()) === JSON.stringify(Object.keys(labels.de).sort())
   && Object.values(labels.de).every((s) => typeof s === "string" && s.length), "every EN label has a nonempty DE label");
 check(!/alarm|fault|error|fehler|alarm/i.test(labels.en.cell_freeze_alarm)
