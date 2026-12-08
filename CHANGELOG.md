@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- While heat-exchanger defrost is on, the exchanger drawing shows the **supply fan stopped** (dimmed, no spin) with a small **Defrost** / **Abtauung** label beside it, and pauses the supply-side airflow; the extract fan and extract airflow keep animating. This follows manual §2.12 and takes precedence over the supply-fan sensor (`motor_in`), which does not change during defrost on every firmware. New option `exchanger.defrost_stops_supply_fan` (default `true`), also in the setup wizard's Heaters step and the card editor. The Defrost and Pre-heating LEDs are unchanged.
+
 ## 1.3.2
 
 - While the built-in Boost is running, the controller and exchanger fan display show the boost level with a marker (`8 (Boost)` / `8 (Stoßlüftung)`), using the configured maximum fan speed rather than the stored `fan_mode`. A fireplace switch shows `Fireplace` / `Kamin` instead.

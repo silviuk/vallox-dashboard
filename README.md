@@ -79,7 +79,7 @@ All options are optional and apply to every strategy type.
 | `entities` | auto | Override a role, or set it to `null` to hide it |
 | `show` | see below | Turn groups off independently |
 | `shower_boost_presets` | 15 min L6/L7, 30 min L6/L7 | `{minutes, level}` list (1–120 min, levels 1–8) |
-| `exchanger` | default drawing | `layout`: `standard` \| `outdoor_right`; `supply_fan`: `after_cell` \| `before_cell`; `post_heater`: `true` \| `false`; `post_heater_slot`: `auto` \| `hide` \| `{ minutes, level }` |
+| `exchanger` | default drawing | `layout`: `standard` \| `outdoor_right`; `supply_fan`: `after_cell` \| `before_cell`; `post_heater`: `true` \| `false`; `post_heater_slot`: `auto` \| `hide` \| `{ minutes, level }`; `defrost_stops_supply_fan`: `true` (default) \| `false` |
 | `animation` | `auto` | `auto` (respects reduced motion), `on`, or `off` (static arrows) |
 
 **Roles** for `entities`: `climate`, `fan`, `boost_switch`, `switch_type`, `profile`, `profile_duration`, `fan_speed`, `outdoor`, `supply`, `extract`, `exhaust`, `supply_cell`, `efficiency`, `humidity`, `humidity_2`, `co2`, `status`, `motor_in`, `motor_out`, `front_heating`, `post_heating`, `summer_mode`, `bypass_locked`, `cell_state`, `supply_fan_rpm`, `extract_fan_rpm`, `service_counter`, `service_needed`, `filter_time`, `filter_date`, `target_home`, `target_away`, `target_boost`, `filter_warning`, `error_relay`, `fault_code`, `cell_freeze_alarm`, `boost_remaining`, `bypass_setpoint`, `preheat_setpoint`, `defrost_setpoint`, `defrost_hysteresis`, `post_heating_target`, `maximum_fan_speed`, `motor_in_percent`, `motor_out_percent`, plus the [package](#optional-package) roles below.
@@ -95,6 +95,7 @@ Still images of the same sample: [light](images/graphic-light.png) · [dark](ima
 - **Heating** toggles `climate` between `heat` and `fan_only` when a post-heater is configured. With no post-heater this slot becomes the Shower shortcut (default 30 min at level 6), or is hidden.
 - **Shower** buttons show `Shower · L{level} · {minutes} min`. A press starts `script.vallox_shower_boost`. Pressing an **active** Shower button stops it with `script.vallox_shower_boost_cancel` and shows remaining time from the package timer when available.
 - **Defrost** sits next to Pre-heating as a light-blue LED (never red): heat-exchanger defrost is a protection mode, not a fault. The fault-code readout is red only when the code is greater than 0.
+- **Defrost on the exchanger drawing:** while the defrost entity is on, the supply fan is drawn stopped (dimmed, not spinning) with a small **Defrost** / **Abtauung** label, and the supply-side airflow is paused; the extract fan and extract airflow keep moving. The supply-fan sensor (`motor_in`) does not follow defrost on every firmware, so the defrost flag wins. Manual §2.12 describes defrost as stopping the supply fan. Set `exchanger.defrost_stops_supply_fan: false` (or **No** in the wizard's Heaters step) to follow the fan sensors instead.
 
 The exchanger is an orientation drawing (original MIT artwork), not an installation plan. `layout: outdoor_right` uses a point-symmetric duct routing for units such as the ValloPlus 500 SE. Offline preview: [tools/render](tools/render/README.md).
 
