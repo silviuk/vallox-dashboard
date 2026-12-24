@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/silviuk/vallox-dashboard.svg)](https://github.com/silviuk/vallox-dashboard/releases)
 [![Validate](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml/badge.svg)](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml)
 
-A Lovelace UI for **Vallox ventilation units**. Current release: **1.8.0**.
+A Lovelace UI for **Vallox ventilation units**. Current release: **1.9.0**.
 
 | Light (desktop) | Dark (phone) |
 |---|---|
@@ -94,6 +94,8 @@ The **Weekly fan schedule** card appears on both overview styles when Home Assis
 2. Select a day, add a block, enter its start and end in 24-hour `HH:MM` format, and select its fan speed. Select **Save day** before editing another day. To cross midnight, end the first block at `24:00` and start a block on the following day at `00:00`.
 3. Use **Activate selected** to run that schedule. One schedule per unit runs at a time. Picking another name from the dropdown only loads it for editing. **Next scheduled change** shows the next time and speed for the active schedule in Home Assistant’s time zone.
 4. **Pause schedule** temporarily stops the active schedule. **Resume schedule** applies the active block if there is one. **Delete selected** removes the selected schedule after confirmation. Deleting the active schedule stops scheduling until you activate another one.
+
+Open **Copy day to…** and select **Weekdays**, **Weekend**, or individual days. Adjust the selection and confirm **Save and copy**. This saves the current day including pending edits and replaces the selected days in the same profile.
 
 Choose a weekday using the seven buttons. A dot marks days with saved blocks. The timeline previews the selected day from midnight to midnight, with taller bars for higher speeds. Use × to remove a block, then **Save day** to apply your edits. The save button becomes available when the day has changes.
 

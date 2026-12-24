@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.9.0
+
+- Copy daily fan speeds and time blocks to weekdays, the weekend, or a custom selection. Review the destination days before confirming. Save and copy includes edits to the source day.
+
 ## 1.8.0
 
 - Fix schedule buttons and fields that ignored browser clicks and typing.

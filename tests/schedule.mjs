@@ -115,6 +115,14 @@ export async function testSchedule({ api, defined, hass, roles, check, context, 
   await card._save();
   check(!card._dirty() && profiles.get(weekdays).monday.length === 2 && profiles.get(weekdays).tuesday.length === 1,
     "schedule: save preserves changes on other days");
+  await card._save(["wednesday", "saturday"]);
+  const copied = profiles.get(weekdays);
+  check(copied.wednesday.length === 2 && copied.saturday[1].data.vallox_fan_speed === "3" &&
+    copied.tuesday.length === 1 && !copied.sunday.length, "schedule: copy only replaces selected days");
+  profiles.set(weekdays, { ...copied, saturday: [] });
+  let destinationConflict = false;
+  try { await card._save(["wednesday", "saturday"]); } catch { destinationConflict = true; }
+  check(destinationConflict && !profiles.get(weekdays).saturday.length, "schedule: reject concurrent destination edits");
   profiles.set(weekdays, { ...profiles.get(weekdays), monday: [] });
   let conflict = false;
   try { await card._save(); } catch { conflict = true; }

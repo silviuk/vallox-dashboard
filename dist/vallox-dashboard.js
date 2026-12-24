@@ -8,7 +8,7 @@
  *   - vallox (Home Assistant core, Vallox MV units over the network)
  * Built-in cards plus original inline SVG graphics. MIT licensed.
  */
-const VALLOX_DASHBOARD_VERSION = "1.8.0";
+const VALLOX_DASHBOARD_VERSION = "1.9.0";
 
 const TEXT = {
   en: {
@@ -1673,6 +1673,23 @@ class ValloxFanScheduleCard extends HTMLElement {
       }
       if (action === "refresh" && this._canDiscard()) this._run(() => this._load());
       if (action === "save") this._run(() => this._save());
+      if (action === "preset" || action === "target") {
+        const targets = root.querySelectorAll('[data-action="target"]:enabled');
+        for (const target of targets) {
+          if (action === "target" && target !== button) continue;
+          const weekday = FAN_SCHEDULE_DAYS.indexOf(target.value) < 5;
+          const selected = action === "target" ? target.getAttribute("aria-pressed") !== "true"
+            : weekday === (button.value === "weekdays");
+          target.setAttribute("aria-pressed", String(selected));
+        }
+        this._updatePreview();
+      }
+      if (action === "copy") {
+        const days = this._copyTargets();
+        if (days.length && window.confirm(root.querySelector(".copy-preview").textContent)) {
+          this._run(() => this._save(days));
+        }
+      }
       if (action === "toggle") this._run(() => this._toggle());
       if (action === "add") {
         this._blocks.push({ from: "", to: "", data: { [FAN_SCHEDULE_LEVEL]: "" } });
@@ -1862,13 +1879,21 @@ class ValloxFanScheduleCard extends HTMLElement {
     await this._load();
   }
 
-  async _save() {
+  _copyTargets() {
+    return Array.from(this.shadowRoot.querySelectorAll('[data-action="target"]:enabled[aria-pressed="true"]'),
+      button => button.value);
+  }
+
+  async _save(targets = []) {
     const blocks = validateFanScheduleBlocks(this._blocks, fanScheduleLevels(this._hass, this._entity));
+    if (targets.length && !blocks.length) throw new Error("Add a time block before copying.");
+    const changed = new Set([this._day, ...targets]);
     const latest = await this._findSchedule();
-    if (!latest || JSON.stringify(latest[this._day] || []) !== JSON.stringify(this._schedule[this._day] || [])) {
-      throw new Error("This day changed elsewhere. Reload the schedule before editing it again.");
+    if (!latest || [...changed].some(day =>
+      JSON.stringify(latest[day] || []) !== JSON.stringify(this._schedule[day] || []))) {
+      throw new Error("A selected day changed elsewhere. Reload the schedule before editing it again.");
     }
-    const days = Object.fromEntries(FAN_SCHEDULE_DAYS.map((day) => [day, day === this._day ? blocks : latest[day] || []]));
+    const days = Object.fromEntries(FAN_SCHEDULE_DAYS.map((day) => [day, changed.has(day) ? blocks : latest[day] || []]));
     const saved = await this._hass.callWS({
       type: "schedule/update", schedule_id: this._schedule.id, name: latest.name,
       ...(latest.icon ? { icon: latest.icon } : {}), ...days,
@@ -1928,6 +1953,15 @@ class ValloxFanScheduleCard extends HTMLElement {
   _updatePreview() {
     const save = this.shadowRoot.querySelector('[data-action="save"]');
     if (save) save.disabled = !this._dirty() || !fanScheduleLevels(this._hass, this._entity).length;
+    const copy = this.shadowRoot.querySelector('[data-action="copy"]');
+    if (copy) {
+      const targets = this._copyTargets();
+      const label = day => fanScheduleWeekday(FAN_SCHEDULE_DAYS.indexOf(day), this._hass.locale?.language);
+      copy.disabled = !targets.length || !fanScheduleLevels(this._hass, this._entity).length;
+      this.shadowRoot.querySelector(".copy-preview").textContent = targets.length
+        ? `Save ${label(this._day)} and replace all blocks on ${targets.map(label).join(", ")}?`
+        : "Select the days to replace.";
+    }
     const track = this.shadowRoot.querySelector(".track");
     if (!track) return;
     const minutes = (time) => {
@@ -1987,6 +2021,9 @@ class ValloxFanScheduleCard extends HTMLElement {
       summary { color:var(--accent); padding:5px 0; }
       details[open] summary { margin-bottom:6px; }
       .editor { padding-top:14px; border-top:1px solid var(--line); }
+      .copy[open] { display:grid; gap:8px; }
+      .copy .days, .copy-preview { margin:8px 0; }
+      .days button:disabled { background:transparent; }
       .days { grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
       .days button { padding:5px 0; border:0; background:var(--tint); position:relative; }
       .filled::after { content:""; position:absolute; bottom:3px; left:calc(50% - 2px); width:4px; height:4px; border-radius:50%; background:currentColor; }
@@ -2030,6 +2067,22 @@ class ValloxFanScheduleCard extends HTMLElement {
             <button data-action="remove" data-index="${i}" aria-label="Remove block ${i + 1}">×</button>
           </div>`).join("")}
           <div class="actions"><button data-action="add">Add time block</button><button data-action="save" disabled>Save day</button></div>
+          ${this._blocks.length ? `<details class="copy">
+            <summary>Copy day to…</summary>
+            <div class="actions">
+              <button data-action="preset" value="weekdays">Weekdays</button>
+              <button data-action="preset" value="weekend">Weekend</button>
+            </div>
+            <div class="days" role="group" aria-label="Copy destinations">
+              ${FAN_SCHEDULE_DAYS.map((day, i) => {
+                const name = fanScheduleWeekday(i, locale);
+                return `<button data-action="target" value="${day}" aria-pressed="false"
+                  aria-label="${escape(name)}" ${day === this._day ? "disabled" : ""}>${escape(name.slice(0, 2))}</button>`;
+              }).join("")}
+            </div>
+            <p class="copy-preview" aria-live="polite"></p>
+            <button data-action="copy" disabled>Save and copy</button>
+          </details>` : ""}
           <p>Use 24:00 for midnight. Between blocks, the fan keeps its current speed.</p>
         </div>` : ""}
       </fieldset>` : "<p>Sign in as a Home Assistant administrator to manage schedules.</p>"}
