@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.8.0
+
+- Fix schedule buttons and fields that ignored browser clicks and typing.
+- Pick a weekday directly, see which days have saved blocks and preview fan speeds on a 24-hour timeline.
+- Keep new schedule creation collapsed while editing an existing profile.
+
+Refresh the dashboard after installation.
+
 ## 1.7.2
 
 - Document where schedule selectors, time blocks, and actions appear on desktop and narrow cards.

@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/silviuk/vallox-dashboard.svg)](https://github.com/silviuk/vallox-dashboard/releases)
 [![Validate](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml/badge.svg)](https://github.com/silviuk/vallox-dashboard/actions/workflows/validate.yml)
 
-A Lovelace UI for **Vallox ventilation units**. Current release: **1.7.2**.
+A Lovelace UI for **Vallox ventilation units**. Current release: **1.8.0**.
 
 | Light (desktop) | Dark (phone) |
 |---|---|
@@ -90,12 +90,12 @@ All options are optional and apply to every strategy type.
 
 The **Weekly fan schedule** card appears on both overview styles when Home Assistant has the Schedule integration and the climate entity exposes numeric fan modes such as vallox2mqtt levels 1–8.
 
-1. As a Home Assistant administrator, enter a name and select **Add schedule**. It appears in **Saved schedules**, where you can load it again at any time. If your installation omits the Schedule integration, load it first by adding a Schedule helper in **Settings → Devices & services → Helpers**.
+1. As a Home Assistant administrator, expand **New schedule**, enter a name and select **Add schedule**. It appears in **Saved schedules**, where you can load it again at any time. If your installation omits the Schedule integration, load it first by adding a Schedule helper in **Settings → Devices & services → Helpers**.
 2. Select a day, add a block, enter its start and end in 24-hour `HH:MM` format, and select its fan speed. Select **Save day** before editing another day. To cross midnight, end the first block at `24:00` and start a block on the following day at `00:00`.
 3. Use **Activate selected** to run that schedule. One schedule per unit runs at a time. Picking another name from the dropdown only loads it for editing. **Next scheduled change** shows the next time and speed for the active schedule in Home Assistant’s time zone.
 4. **Pause schedule** temporarily stops the active schedule. **Resume schedule** applies the active block if there is one. **Delete selected** removes the selected schedule after confirmation. Deleting the active schedule stops scheduling until you activate another one.
 
-On wide cards, the selectors and their actions share a row. On phones, the **Saved schedules** and **Day** selectors use the full row when they have two actions, with those actions directly below. On very narrow cards, each time block wraps into two rows. **Add time block** and **Save day** stay together below the blocks.
+Choose a weekday using the seven buttons. A dot marks days with saved blocks. The timeline previews the selected day from midnight to midnight, with taller bars for higher speeds. Use × to remove a block, then **Save day** to apply your edits. The save button becomes available when the day has changes.
 
 Home Assistant applies each block through the standard climate fan-speed action, including after Home Assistant starts or the unit comes back online during a block. Saving changes to an active block can apply its speed immediately. Between blocks, the unit keeps its current speed. Use the dashboard schedule or the Vallox panel’s weekly timer so two schedules do not issue competing commands. This feature uses the existing fan control and works with advanced writes locked. No CO₂ or humidity sensors are needed.
 

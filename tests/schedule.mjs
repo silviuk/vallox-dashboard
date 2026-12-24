@@ -44,10 +44,21 @@ export async function testSchedule({ api, defined, hass, roles, check, context, 
 
   const Card = defined["vallox-fan-schedule-card"];
   Card.prototype.attachShadow = function () {
-    this.shadowRoot = { querySelector: () => null };
+    this.shadowRoot = new EventTarget();
+    this.shadowRoot.querySelector = () => null;
   };
   const card = new Card();
   card.setConfig({ entity });
+  const root = card.shadowRoot;
+  root.closest = () => root;
+  root.dataset = { action: "add" };
+  root.dispatchEvent(new Event("click"));
+  check(card._blocks.length === 1, "schedule: a bubbling click reaches the card listener");
+  root.dataset = { field: "name" };
+  root.value = "Test";
+  root.dispatchEvent(new Event("input"));
+  check(card._draftName === "Test", "schedule: input reaches the card listener");
+  card._resetBlocks();
   const id = card._id;
   const automationId = `automation.${id}`;
   const profiles = new Map();

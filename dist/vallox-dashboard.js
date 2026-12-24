@@ -8,7 +8,7 @@
  *   - vallox (Home Assistant core, Vallox MV units over the network)
  * Built-in cards plus original inline SVG graphics. MIT licensed.
  */
-const VALLOX_DASHBOARD_VERSION = "1.7.2";
+const VALLOX_DASHBOARD_VERSION = "1.8.0";
 
 const TEXT = {
   en: {
@@ -1654,18 +1654,18 @@ class ValloxFanScheduleCard extends HTMLElement {
     this._profiles = [];
     this._draftName = "";
     this._loaded = false;
-  }
-
-  setConfig(config) {
-    if (!/^climate\.[a-z0-9_]+$/.test(config.entity)) throw new Error("A climate entity is required.");
-    this._entity = config.entity;
-    this._id = `vallox_weekly_${config.entity.split(".")[1]}`;
-    this._name = `Vallox weekly ${config.entity.split(".")[1].replace(/_/g, " ")}`;
-    this._prefix = `Vallox weekly (${this._entity}) · `;
-    this._path = `config/automation/config/${this._id}`;
     const root = this.shadowRoot;
-    root.onclick = (event) => {
-      const { action, index } = event.target.dataset;
+    root.addEventListener("click", (event) => {
+      if (this._busy) return;
+      const button = event.target.closest("button");
+      if (!button || button.disabled) return;
+      const { action, index } = button.dataset;
+      if (action === "day" && this._day !== button.value && this._canDiscard()) {
+        this._day = button.value;
+        this._resetBlocks();
+        this._render();
+        root.querySelector('[aria-pressed="true"]')?.focus();
+      }
       if (action === "create" && this._canDiscard()) this._run(() => this._create());
       if (action === "activate") this._run(() => this._activate());
       if (action === "delete" && window.confirm(`Delete “${this._profileName(this._schedule)}” and its saved time blocks?`)) {
@@ -1684,22 +1684,18 @@ class ValloxFanScheduleCard extends HTMLElement {
         this._render();
         root.querySelector('[data-action="add"]')?.focus();
       }
-    };
-    root.oninput = (event) => {
+    });
+    root.addEventListener("input", (event) => {
       const node = event.target;
       const { index, field } = node.dataset;
       if (field === "name") {
         this._draftName = node.value;
-      } else if (field === "profile" || field === "day") {
+      } else if (field === "profile") {
         if (!this._canDiscard()) {
-          node.value = field === "day" ? this._day : this._schedule?.id || "";
+          node.value = this._schedule?.id || "";
           return;
         }
-        if (field === "profile") this._select(node.value);
-        else {
-          this._day = node.value;
-          this._resetBlocks();
-        }
+        this._select(node.value);
         this._render();
         root.querySelector(`[data-field="${field}"]`)?.focus();
       } else if (field === "speed") {
@@ -1707,7 +1703,17 @@ class ValloxFanScheduleCard extends HTMLElement {
       } else if (field) {
         this._blocks[index][field] = node.value;
       }
-    };
+      this._updatePreview();
+    });
+  }
+
+  setConfig(config) {
+    if (!/^climate\.[a-z0-9_]+$/.test(config.entity)) throw new Error("A climate entity is required.");
+    this._entity = config.entity;
+    this._id = `vallox_weekly_${config.entity.split(".")[1]}`;
+    this._name = `Vallox weekly ${config.entity.split(".")[1].replace(/_/g, " ")}`;
+    this._prefix = `Vallox weekly (${this._entity}) · `;
+    this._path = `config/automation/config/${this._id}`;
     this._render();
   }
 
@@ -1919,94 +1925,119 @@ class ValloxFanScheduleCard extends HTMLElement {
     }
   }
 
+  _updatePreview() {
+    const save = this.shadowRoot.querySelector('[data-action="save"]');
+    if (save) save.disabled = !this._dirty() || !fanScheduleLevels(this._hass, this._entity).length;
+    const track = this.shadowRoot.querySelector(".track");
+    if (!track) return;
+    const minutes = (time) => {
+      const [hour, minute] = time.split(":").map(Number);
+      return hour * 60 + minute;
+    };
+    track.replaceChildren();
+    for (const { from, to, data } of this._blocks) {
+      const start = minutes(from);
+      const end = minutes(to);
+      const level = Number(data[FAN_SCHEDULE_LEVEL]);
+      if (!(start >= 0 && start < end && end <= 1440 && level >= 1 && level <= 8)) continue;
+      const segment = document.createElement("span");
+      segment.style.left = `${start / 14.4}%`;
+      segment.style.width = `${(end - start) / 14.4}%`;
+      segment.style.height = `${30 + level * 8.75}%`;
+      segment.title = `${from}–${to} · Fan speed ${level}`;
+      track.append(segment);
+    }
+  }
+
   _render() {
     const root = this.shadowRoot;
     const levels = this._hass ? fanScheduleLevels(this._hass, this._entity) : [];
-    const disabled = this._busy ? "disabled" : "";
-    const edit = this._schedule;
-    const admin = this._hass?.user?.is_admin;
     const locale = this._hass?.locale?.language;
     const escape = escapeGraphic;
+    const selected = this._schedule;
+    const days = FAN_SCHEDULE_DAYS.map((day, i) => {
+      const label = fanScheduleWeekday(i, locale);
+      return `<button data-action="day" value="${day}" aria-label="${escape(label)}" aria-pressed="${day === this._day}"
+        class="${selected?.[day]?.length ? "filled" : ""}">${escape(label.slice(0, 2))}</button>`;
+    }).join("");
     root.innerHTML = `<style>
-      :host { display: block; min-width: 0; container-type: inline-size; }
-      ha-card { display: grid; gap: 12px; padding: 16px; }
-      h2, p { margin: 0; }
-      h2 { font-size: 1.15rem; }
-      p { color: var(--secondary-text-color); overflow-wrap: anywhere; }
-      p:empty { display: none; }
-      .summary { display: grid; gap: 4px; }
-      #error { color: var(--error-color); }
-      fieldset { display: grid; gap: 12px; border: 0; margin: 0; padding: 0; min-width: 0; }
-      .editor { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
-      label { display: grid; gap: 4px; min-width: 0; }
-      input, select, button { box-sizing: border-box; min-height: 36px; border: 1px solid var(--divider-color);
-        width: 100%; min-width: 0;
-        border-radius: 6px; padding: 4px 8px; font: inherit; color: var(--primary-text-color);
-        background: var(--card-background-color); }
-      button { cursor: pointer; }
-      button:disabled { opacity: .55; cursor: default; }
-      button[data-action="save"] { color: var(--text-primary-color); background: var(--primary-color); }
-      .row, .buttons, .block, .footer { display: grid; gap: 8px; align-items: end; }
-      .row { grid-template-columns: minmax(0, 1fr) auto; }
-      .buttons { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch; }
-      .block { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
-      .footer { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
-      .hint { font-size: .9em; }
-      @container (max-width: 430px) {
-        .row:has(.buttons > :nth-child(2)) { grid-template-columns: minmax(0, 1fr); }
-      }
-      @container (max-width: 320px) {
-        ha-card { padding: 12px; }
-        .block { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      :host { display:block; min-width:0; container-type:inline-size; }
+      ha-card { --accent:var(--primary-color,#00897b); --line:var(--divider-color,#9995);
+        --tint:color-mix(in srgb,var(--accent) 10%,transparent);
+        display:grid; grid-template-columns:minmax(0,1fr); gap:14px; padding:16px; }
+      h2,p { margin:0; overflow-wrap:anywhere; }
+      h2 { font-size:1.13rem; font-weight:600; }
+      p,label,.ticks { color:var(--secondary-text-color); font-size:.92em; }
+      #status { margin-top:4px; }
+      #error,button[data-action="delete"] { color:var(--error-color,#c53d48); }
+      p:empty { display:none; }
+      fieldset,.editor,label { display:grid; min-width:0; gap:12px; margin:0; padding:0; border:0; }
+      fieldset,.editor { grid-template-columns:minmax(0,1fr); }
+      label { gap:5px; font-size:.9em; }
+      .row,.block,.days,.actions { display:grid; align-items:end; gap:8px; }
+      .row { grid-template-columns:minmax(0,1fr) auto; }
+      .actions { grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); align-items:stretch; }
+      input,select,button { box-sizing:border-box; width:100%; min-width:0; min-height:38px; font:inherit;
+        border:1px solid var(--line); border-radius:10px; padding:6px 9px;
+        color:var(--primary-text-color); background:var(--card-background-color,#fff); }
+      input,select { font-size:1rem; font-variant-numeric:tabular-nums; }
+      button,summary { cursor:pointer; font-weight:550; }
+      button:hover,button:focus-visible { background:var(--tint); border-color:var(--accent); }
+      button:disabled { opacity:.55; cursor:default; }
+      summary { color:var(--accent); padding:5px 0; }
+      details[open] summary { margin-bottom:6px; }
+      .editor { padding-top:14px; border-top:1px solid var(--line); }
+      .days { grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
+      .days button { padding:5px 0; border:0; background:var(--tint); position:relative; }
+      .filled::after { content:""; position:absolute; bottom:3px; left:calc(50% - 2px); width:4px; height:4px; border-radius:50%; background:currentColor; }
+      .days [aria-pressed="true"],button[data-action="save"]:enabled { background:var(--accent); color:var(--text-primary-color,white); }
+      .track { height:26px; border-radius:6px; background:var(--tint); position:relative; overflow:hidden; }
+      .track span { position:absolute; bottom:0; background:var(--accent); border-radius:4px 4px 0 0; box-sizing:border-box; border-right:1px solid var(--card-background-color); }
+      .ticks { display:flex; justify-content:space-between; margin-top:3px; font-size:.8em; }
+      .block { grid-template-columns:repeat(3,minmax(0,1fr)) 38px; }
+      [data-action="remove"] { font-size:20px; padding:0; }
+      @container(max-width:350px) {
+        ha-card { padding:12px; }
+        .block { gap:4px; }
+        input,select,button { padding:5px; font-size:14px; }
+        .actions:has(> :nth-child(3)) { grid-auto-flow:row; grid-template-columns:repeat(2,minmax(0,1fr)); }
+        .actions > :nth-child(3) { grid-column:1/-1; }
       }
     </style><ha-card>
-      <div class="summary">
-        <h2>Weekly fan schedule</h2>
-        <p id="status" role="status">${this._busy ? "Working…" : ""}</p>
-        <p id="error" role="alert">${escape(this._error || "")}</p>
-      </div>
-      ${admin ? `<fieldset ${disabled}>
-        <div class="row">
-          <label>Saved schedules <select data-field="profile" ${this._profiles.length ? "" : "disabled"}>
-            ${this._profiles.length ? this._profiles.map((profile) => `<option value="${escape(profile.id)}"
-              ${profile.id === this._schedule?.id ? "selected" : ""}>${escape(this._profileName(profile))}
-              ${profile.id === this._active?.id ? " (active)" : ""}</option>`).join("") : "<option>No saved schedules</option>"}
-          </select></label>
-          <div class="buttons">
-            ${this._active ? '<button data-action="toggle">Pause schedule</button>' : ""}
-            <button data-action="refresh">Reload</button>
-          </div>
-        </div>
-        <div class="row">
-          <label>New schedule name <input maxlength="50" data-field="name" value="${escape(this._draftName)}"></label>
-          <button data-action="create">Add schedule</button>
-        </div>
-        ${edit ? `<div class="editor">
-        <div class="row">
-          <label>Day <select data-field="day">${FAN_SCHEDULE_DAYS.map((day, i) => {
-            const label = fanScheduleWeekday(i, locale);
-            return `<option value="${day}" ${day === this._day ? "selected" : ""}>${escape(label)}</option>`;
-          }).join("")}</select></label>
-          <div class="buttons">
-            ${this._schedule.id === this._active?.id ? "" : '<button data-action="activate">Activate selected</button>'}
-            <button data-action="delete">Delete selected</button>
-          </div>
-        </div>
-        ${this._blocks.map(({ from, to, data }, i) => `<div class="block">
-          <label>Start <input placeholder="HH:MM" maxlength="5" data-index="${i}" data-field="from" value="${escape(from)}"></label>
-          <label>End <input placeholder="HH:MM" maxlength="5" data-index="${i}" data-field="to" value="${escape(to)}"></label>
-          <label>Fan speed <select data-index="${i}" data-field="speed">
-            <option value="">Select</option>${levels.map((level) => `<option ${level === String(data[FAN_SCHEDULE_LEVEL]) ? "selected" : ""}>${level}</option>`).join("")}</select></label>
-          <button data-action="remove" data-index="${i}" aria-label="Remove block ${i + 1}">Remove</button>
-        </div>`).join("")}
-        <div class="footer"><button data-action="add">Add time block</button>
-          <button data-action="save" ${levels.length ? "" : "disabled"}>Save day</button></div>
-        <p class="hint">Use 24:00 for midnight. Between blocks, the fan keeps its current speed.</p>
+      <header><h2>Weekly fan schedule</h2><p id="status" role="status">${this._busy ? "Working…" : ""}</p></header>
+      <p id="error" role="alert">${escape(this._error || "")}</p>
+      ${this._hass?.user?.is_admin ? `<fieldset ${this._busy ? "disabled" : ""}>
+        ${selected ? `<div class="row"><label>Saved schedules<select data-field="profile">
+          ${this._profiles.map(profile => `<option value="${escape(profile.id)}" ${profile.id === selected.id ? "selected" : ""}>${escape(this._profileName(profile))}${profile.id === this._active?.id ? " (active)" : ""}</option>`).join("")}
+        </select></label><button data-action="refresh">Reload</button></div>
+        <div class="actions">
+          ${selected.id === this._active?.id ? "" : '<button data-action="activate">Activate selected</button>'}
+          ${this._active ? '<button data-action="toggle">Pause schedule</button>' : ""}
+          <button data-action="delete">Delete selected</button>
+        </div>` : '<button data-action="refresh">Reload schedules</button>'}
+        <details ${!selected || this._draftName ? "open" : ""}><summary>New schedule</summary>
+          <div class="row"><label>Schedule name<input maxlength="50" data-field="name" value="${escape(this._draftName)}"></label>
+          <button data-action="create">Add schedule</button></div></details>
+        ${selected ? `<div class="editor">
+          <div class="days" role="group" aria-label="Day of week">${days}</div>
+          ${this._blocks.length ? `<div aria-hidden="true"><div class="track"></div>
+            <div class="ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></div>` : '<p>No time blocks for this day.</p>'}
+          ${this._blocks.map(({ from, to, data }, i) => `<div class="block">
+            <label>Start<input placeholder="HH:MM" maxlength="5" data-index="${i}" data-field="from" value="${escape(from)}"></label>
+            <label>End<input placeholder="HH:MM" maxlength="5" data-index="${i}" data-field="to" value="${escape(to)}"></label>
+            <label>Speed<select data-index="${i}" data-field="speed">
+              <option value="">–</option>${levels.map(level => `<option ${level === String(data[FAN_SCHEDULE_LEVEL]) ? "selected" : ""}>${level}</option>`).join("")}</select></label>
+            <button data-action="remove" data-index="${i}" aria-label="Remove block ${i + 1}">×</button>
+          </div>`).join("")}
+          <div class="actions"><button data-action="add">Add time block</button><button data-action="save" disabled>Save day</button></div>
+          <p>Use 24:00 for midnight. Between blocks, the fan keeps its current speed.</p>
         </div>` : ""}
       </fieldset>` : "<p>Sign in as a Home Assistant administrator to manage schedules.</p>"}
     </ha-card>`;
     this._status();
+    this._updatePreview();
   }
+
 }
 
 /** Section strategy: one section; `section: overview | history | all` (default all). */
